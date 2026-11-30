@@ -13,7 +13,8 @@
  * - referencia: número junto a "referencia", "nro. operación", "transacción".
  */
 
-import { bancosEnTexto } from "./domain/bancos";
+import { bancosEnTexto, canonicalizarBanco } from "./domain/bancos";
+import catalogoBaseJson from "./domain/ocr-bancos.json";
 
 /** Resultado del OCR — campos editables por el usuario antes de enviar. */
 export interface DatosComprobante {
@@ -23,6 +24,59 @@ export interface DatosComprobante {
   bank: string;
   /** Referencia / nro. de operación detectado ("" si no se encontró). */
   reference_number: string;
+}
+
+/** Campo del formulario de pago al que puede casarse una fila del JSON del comprobante. */
+export type CampoDestinoOcr = "bank" | "reference_number" | "amount_bs" | "";
+
+/** Fila individual del JSON extraído de la imagen del comprobante. */
+export interface FilaJsonComprobante {
+  id: string;
+  /** Nombre original del campo/etiqueta detectado en la imagen. */
+  clave: string;
+  /** Etiqueta normalizada (minúsculas, sin acentos) para casar con el catálogo del banco. */
+  claveNormalizada: string;
+  /** Valor capturado en la imagen (editable en la modal). */
+  valor: string;
+  /** Campo del formulario de pago asignado a esta fila ("" = no usar). */
+  campo: CampoDestinoOcr;
+}
+
+/** Registro único de aprendizaje por banco en ocr-bancos.json. */
+export interface PatronBancoOcr {
+  banco: string;
+  campos: {
+    bank: string[];
+    reference_number: string[];
+    amount_bs: string[];
+  };
+}
+
+/** Estructura del archivo ocr-bancos.json (1 registro por banco canónico). */
+export interface CatalogoPatronesOcr {
+  bancos: PatronBancoOcr[];
+}
+
+/**Resultado completo para la modal interactiva: JSON de filas + banco + datos prellenados. */
+export interface AnalisisComprobanteOcr {
+  textoCrudo: string;
+  bancoDetectado: string;
+  filas: FilaJsonComprobante[];
+  datos: DatosComprobante;
+}
+
+/** Devuelve una copia limpia del catálogo base incluido en el repositorio. */
+export function obtenerCatalogoPatronesBase(): CatalogoPatronesOcr {
+  return {
+    bancos: (catalogoBaseJson.bancos ?? []).map((item) => ({
+      banco: item.banco,
+      campos: {
+        bank: [...item.campos.bank],
+        reference_number: [...item.campos.reference_number],
+        amount_bs: [...item.campos.amount_bs],
+      },
+    })),
+  };
 }
 
 /** Busca un banco conocido (nombre o alias) en un fragmento de texto. */
@@ -220,4 +274,346 @@ export function extraerReferencia(texto: string): string {
     if (/\d/.test(codigo)) return codigo;
   }
   return "";
+}
+
+/** Normaliza el nombre de un campo del JSON del comprobante para compararlo con el catálogo. */
+export function normalizarClaveOcr(clave: string): string {
+  return clave
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[:#.\-]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const ETIQUETAS_SOLAS = new Set([
+  "banco",
+  "banco emisor",
+  "banco origen",
+  "banco destino",
+  "emisor",
+  "origen",
+  "monto",
+  "monto total",
+  "monto bs",
+  "importe",
+  "total",
+  "referencia",
+  "nro. de operacion",
+  "nro de operacion",
+  "nro. de referencia",
+  "nro de referencia",
+  "numero de operacion",
+  "numero de la operacion",
+  "numero de referencia",
+  "operacion",
+  "secuencia",
+  "recibo",
+  "transaccion",
+  "fecha",
+  "concepto",
+]);
+
+function esEtiquetaSola(linea: string): boolean {
+  return ETIQUETAS_SOLAS.has(normalizarClaveOcr(linea));
+}
+
+const PREFIJO_SIN_DOS_PUNTOS =
+  /^(monto\s+total|monto\s+bs|monto|importe|total|nro\.?\s*de\s*operaci[oó]n|n[uú]mero\s*de\s*la\s*operaci[oó]n|n°\s*de\s*operaci[oó]n|c[oó]digo\s*de\s*operaci[oó]n|nro\.?\s*operaci[oó]n|referencia|ref|operaci[oó]n|banco\s+emisor|banco\s+origen|banco\s+destino)\s+(#?\s*\S.*)$/i;
+
+/**
+ * Convierte el texto crudo del OCR en una lista estructurada de pares
+ * `{ id, clave, claveNormalizada, valor }` (el JSON del comprobante).
+ */
+export function extraerFilasJson(
+  texto: string
+): Array<Omit<FilaJsonComprobante, "campo">> {
+  const lineas = texto
+    .replace(/\u00a0/g, " ")
+    .split("\n")
+    .map((l) => l.replace(/\s+/g, " ").trim())
+    .filter((l) => l !== "");
+
+  const filas: Array<Omit<FilaJsonComprobante, "campo">> = [];
+  let indice = 0;
+
+  const pushFila = (clave: string, valor: string) => {
+    const c = clave.trim();
+    const v = valor.trim();
+    if (!v) return;
+    indice += 1;
+    filas.push({
+      id: `fila_${indice}`,
+      clave: c,
+      claveNormalizada: normalizarClaveOcr(c),
+      valor: v,
+    });
+  };
+
+  for (let i = 0; i < lineas.length; i += 1) {
+    const linea = lineas.at(i) ?? "";
+    const posDosPuntos = linea.indexOf(":");
+
+    // 1) Par "Etiqueta: Valor" en la misma línea (evita partir horas como 14:30 si la etiqueta tiene dígitos).
+    if (posDosPuntos > 0) {
+      const posibleClave = linea.slice(0, posDosPuntos).trim();
+      const posibleValor = linea.slice(posDosPuntos + 1).trim();
+      if (posibleClave.length <= 40 && !/^\d+$/.test(posibleClave)) {
+        if (posibleValor) {
+          pushFila(posibleClave, posibleValor);
+          continue;
+        }
+        // "Etiqueta:" al final y el valor viene en la línea siguiente.
+        const siguiente = lineas.at(i + 1) ?? "";
+        if (siguiente && !siguiente.includes(":")) {
+          pushFila(posibleClave, siguiente);
+          i += 1;
+          continue;
+        }
+      }
+    }
+
+    // 2) Etiqueta sola en una línea y su valor en la línea siguiente.
+    const siguiente = lineas.at(i + 1) ?? "";
+    if (
+      esEtiquetaSola(linea) &&
+      siguiente &&
+      !siguiente.includes(":") &&
+      !esEtiquetaSola(siguiente)
+    ) {
+      pushFila(linea, siguiente);
+      i += 1;
+      continue;
+    }
+
+    // 3) Prefijo conocido sin ":" en la misma línea ("Nro de operacion 001234", "Total Bs 1.250,00").
+    const mPrefijo = linea.match(PREFIJO_SIN_DOS_PUNTOS);
+    if (mPrefijo?.[1] && mPrefijo?.[2]) {
+      pushFila(mPrefijo[1], mPrefijo[2].replace(/^#\s*/, ""));
+      continue;
+    }
+
+    // 4) Línea suelta (encabezado de banco, monto suelto, etc.).
+    pushFila(`linea_${indice + 1}`, linea);
+  }
+
+  return filas;
+}
+
+/** Extrae el primer monto numérico de una celda individual seleccionada como monto. */
+export function parseMontoDeValor(valor: string): number {
+  const directo = extraerMonto(valor);
+  if (directo > 0) return directo;
+  const m = valor.match(/\d[\d.,]*/);
+  return m?.[0] ? parseNumero(m[0]) : 0;
+}
+
+/** Extrae el nombre canónico del banco desde el valor de una celda. */
+export function parseBancoDeValor(valor: string): string {
+  const canonico = canonicalizarBanco(valor);
+  if (canonico) return canonico;
+  return buscarBancoEn(valor);
+}
+
+/** Extrae solo los dígitos de referencia desde el valor de una celda. */
+export function parseReferenciaDeValor(valor: string): string {
+  const porEtiqueta = extraerReferencia(valor);
+  if (porEtiqueta) {
+    const soloDigitos = porEtiqueta.replace(/\D/g, "");
+    return soloDigitos || porEtiqueta;
+  }
+  const digitos = valor.replace(/\D/g, "");
+  return digitos || valor.trim();
+}
+
+/**
+ * Calcula los 3 datos finales del formulario a partir de las filas del JSON
+ * según el selector (`campo`) elegido en cada fila.
+ */
+export function resolverDatosDesdeFilas(
+  filas: FilaJsonComprobante[],
+  bancoFallback = ""
+): DatosComprobante {
+  const filaBanco = filas.find((f) => f.campo === "bank");
+  const filaRef = filas.find((f) => f.campo === "reference_number");
+  const filaMonto = filas.find((f) => f.campo === "amount_bs");
+
+  const bancoDeFila = filaBanco ? parseBancoDeValor(filaBanco.valor) : "";
+  const bank = bancoDeFila || canonicalizarBanco(bancoFallback) || bancoFallback;
+  const reference_number = filaRef ? parseReferenciaDeValor(filaRef.valor) : "";
+  const amount_bs = filaMonto ? parseMontoDeValor(filaMonto.valor) : 0;
+
+  return {
+    amount_bs,
+    bank,
+    reference_number,
+  };
+}
+
+/**
+ * Analiza el texto del comprobante, construye las filas del JSON y pre-selecciona
+ * qué fila corresponde a Banco, Referencia y Monto en Bs:
+ * 1. Primero aplica las etiquetas aprendidas para el banco detectado en `catalogo`.
+ * 2. Si algún campo no casó por etiqueta aprendida, usa la heurística por defecto.
+ */
+export function analizarTextoComprobante(
+  texto: string,
+  catalogo: CatalogoPatronesOcr = obtenerCatalogoPatronesBase()
+): AnalisisComprobanteOcr {
+  const limpio = texto.replace(/\u00a0/g, " ");
+  const filasCrudas = extraerFilasJson(limpio);
+  const heuristica = extraerDatos(limpio);
+  const bancoDetectado = heuristica.bank;
+
+  const patronBanco = bancoDetectado
+    ? catalogo.bancos.find((b) => b.banco === bancoDetectado)
+    : undefined;
+
+  const clavesBank = new Set((patronBanco?.campos.bank ?? []).map(normalizarClaveOcr));
+  const clavesRef = new Set((patronBanco?.campos.reference_number ?? []).map(normalizarClaveOcr));
+  const clavesMonto = new Set((patronBanco?.campos.amount_bs ?? []).map(normalizarClaveOcr));
+
+  const filas: FilaJsonComprobante[] = filasCrudas.map((f) => ({ ...f, campo: "" }));
+
+  const asignarPrimeroPorClave = (claves: Set<string>, destino: CampoDestinoOcr): boolean => {
+    if (claves.size === 0 || !destino) return false;
+    const encontrada = filas.find((f) => f.campo === "" && claves.has(f.claveNormalizada));
+    if (!encontrada) return false;
+    encontrada.campo = destino;
+    return true;
+  };
+
+  // Paso 1: casar usando las etiquetas aprendidas del banco en ocr-bancos.json
+  let tieneBank = asignarPrimeroPorClave(clavesBank, "bank");
+  let tieneRef = asignarPrimeroPorClave(clavesRef, "reference_number");
+  let tieneMonto = asignarPrimeroPorClave(clavesMonto, "amount_bs");
+
+  // Paso 2: fallback heurístico para los campos que no hayan casado por plantilla
+  if (!tieneBank && heuristica.bank) {
+    const filaEmisor =
+      filas.find(
+        (f) =>
+          f.campo === "" &&
+          !/destino/i.test(f.clave) &&
+          parseBancoDeValor(`${f.clave} ${f.valor}`) === heuristica.bank
+      ) ??
+      filas.find((f) => f.campo === "" && parseBancoDeValor(f.valor) === heuristica.bank);
+    if (filaEmisor) {
+      filaEmisor.campo = "bank";
+      tieneBank = true;
+    }
+  }
+
+  if (!tieneMonto && heuristica.amount_bs > 0) {
+    const filaMonto =
+      filas.find(
+        (f) =>
+          f.campo === "" &&
+          LINEA_MONTO.test(f.clave) &&
+          parseMontoDeValor(f.valor) === heuristica.amount_bs
+      ) ??
+      filas.find(
+        (f) =>
+          f.campo === "" &&
+          !LINEA_NO_MONTO.test(f.clave) &&
+          parseMontoDeValor(f.valor) === heuristica.amount_bs
+      );
+    if (filaMonto) {
+      filaMonto.campo = "amount_bs";
+      tieneMonto = true;
+    }
+  }
+
+  if (!tieneRef && heuristica.reference_number) {
+    const refLimpia = heuristica.reference_number.replace(/\D/g, "") || heuristica.reference_number;
+    const filaRef = filas.find(
+      (f) =>
+        f.campo === "" &&
+        (f.valor.includes(heuristica.reference_number) ||
+          (refLimpia.length >= 4 && f.valor.replace(/\D/g, "") === refLimpia))
+    );
+    if (filaRef) {
+      filaRef.campo = "reference_number";
+      tieneRef = true;
+    }
+  }
+
+  const datosResueltos = resolverDatosDesdeFilas(filas, bancoDetectado);
+  return {
+    textoCrudo: limpio,
+    bancoDetectado: datosResueltos.bank || bancoDetectado,
+    filas,
+    datos: {
+      amount_bs: datosResueltos.amount_bs || heuristica.amount_bs,
+      bank: datosResueltos.bank || heuristica.bank,
+      reference_number: datosResueltos.reference_number || heuristica.reference_number,
+    },
+  };
+}
+
+/**
+ * Ejecuta Tesseract sobre el archivo de imagen y devuelve el análisis completo
+ * (JSON de filas + banco detectado + pre-mapeo).
+ */
+export async function analizarComprobante(
+  file: File,
+  catalogo?: CatalogoPatronesOcr
+): Promise<AnalisisComprobanteOcr> {
+  const texto = await reconocerTexto(file);
+  return analizarTextoComprobante(texto, catalogo);
+}
+
+/**
+ * Actualiza el catálogo de aprendizaje con las etiquetas (`claveNormalizada`)
+ * que el usuario confirmó en la modal para un banco canónico.
+ * Garantiza **un único registro por banco**.
+ */
+export function aprenderPatronDeFilas(
+  catalogo: CatalogoPatronesOcr,
+  banco: string,
+  filas: FilaJsonComprobante[]
+): CatalogoPatronesOcr {
+  const bancoCanonico = canonicalizarBanco(banco);
+  if (!bancoCanonico) return catalogo;
+
+  const existente = catalogo.bancos.find((b) => b.banco === bancoCanonico);
+  const actual: PatronBancoOcr = existente
+    ? {
+        banco: bancoCanonico,
+        campos: {
+          bank: [...existente.campos.bank],
+          reference_number: [...existente.campos.reference_number],
+          amount_bs: [...existente.campos.amount_bs],
+        },
+      }
+    : {
+        banco: bancoCanonico,
+        campos: { bank: [], reference_number: [], amount_bs: [] },
+      };
+
+  const registrarClave = (lista: string[], claveNorm: string): string[] => {
+    const limpia = normalizarClaveOcr(claveNorm);
+    if (!limpia) return lista;
+    return [limpia, ...lista.filter((item) => normalizarClaveOcr(item) !== limpia)];
+  };
+
+  for (const fila of filas) {
+    if (!fila.claveNormalizada) continue;
+    if (fila.campo === "bank") {
+      actual.campos.bank = registrarClave(actual.campos.bank, fila.claveNormalizada);
+    } else if (fila.campo === "reference_number") {
+      actual.campos.reference_number = registrarClave(
+        actual.campos.reference_number,
+        fila.claveNormalizada
+      );
+    } else if (fila.campo === "amount_bs") {
+      actual.campos.amount_bs = registrarClave(actual.campos.amount_bs, fila.claveNormalizada);
+    }
+  }
+
+  const otros = catalogo.bancos.filter((b) => b.banco !== bancoCanonico);
+  return {
+    bancos: [...otros, actual],
+  };
 }

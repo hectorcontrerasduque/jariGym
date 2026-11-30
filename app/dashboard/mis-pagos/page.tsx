@@ -16,11 +16,10 @@ import {
   type CoberturaGrupo,
 } from "@/lib/features/pagos/domain/cobertura";
 import type { MesConCobertura } from "@/lib/features/pagos/domain/types";
-import { comprimirImagen, esImagenComprimible } from "@/lib/features/pagos/comprimir-imagen";
-import { leerComprobante, parseNumero } from "@/lib/features/pagos/ocr";
+import { parseNumero } from "@/lib/features/pagos/ocr";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency, formatDate, getMonthName, getDiaCobro } from "@/lib/utils";
-import { CreditCard, CheckCircle, Clock, Calendar, Eye, Trash2, FileText, Plus, Search, Gift, AlertTriangle, ChevronDown, ChevronRight, X, Save, Phone, Mail, MapPin, XCircle, BellRing, Landmark } from "lucide-react";
+import { CreditCard, CheckCircle, Clock, Calendar, Eye, Trash2, FileText, Plus, Search, Gift, AlertTriangle, ChevronDown, ChevronRight, X, Save, Phone, Mail, MapPin, XCircle, BellRing, Landmark, Upload } from "lucide-react";
 import { showToast } from "@/components/ui/toast";
 import { confirmar } from "@/components/ui/confirm";
 import { Modal } from "@/components/ui/modal";
@@ -31,11 +30,8 @@ import { FlagVe } from "@/components/ui/flag-ve";
 import { DatosPagoBs } from "@/components/pagos/datos-pago-bs";
 import { BancoInput } from "@/components/pagos/banco-input";
 import { canonicalizarBanco } from "@/lib/features/pagos/domain/bancos";
-import { ComprobanteInput } from "@/components/pagos/comprobante-input";
+import { ModalLecturaComprobante } from "@/components/pagos/modal-lectura-comprobante";
 import type { Payment, Profile, MetodoPago, PaymentMethod, GymConfig, PaymentBolivar } from "@/lib/types";
-
-/** Carga de imagen de comprobante oculta por ahora; reactivar con el catálogo. */
-const MOSTRAR_CARGA_COMPROBANTE = false;
 
 /** Estado vacío del formulario de pago (incluye campos BS). */
 function formDataVacio(metodo: MetodoPago = "efectivo") {
@@ -158,10 +154,8 @@ function MisPagosContent() {
   const msgMesesRef = useRef<HTMLDivElement>(null);
 
   const [formData, setFormData] = useState(formDataVacio);
-  const [comprobante, setComprobante] = useState<File | null>(null);
   const [showDatosBancarios, setShowDatosBancarios] = useState(false);
-  /** Token del comprobante actual: invalida resultados OCR de archivos ya reemplazados. */
-  const comprobanteVersionRef = useRef(0);
+  const [showLecturaImagen, setShowLecturaImagen] = useState(false);
   const [showPagosRealizados, setShowPagosRealizados] = useState(true);
 
   /** Métodos habilitados en Config (el estado ya viene deduplicado). */
@@ -205,8 +199,6 @@ function MisPagosContent() {
   // ── Pago en bolívares (payment_bolivares) ─────────────────────────────────
   /** Tasa BCV vigente para mostrar el equivalente USD en el form BS. */
   const [tasaBcv, setTasaBcv] = useState<number | null>(null);
-  /** true mientras el OCR lee el comprobante (solo método BS). */
-  const [ocrCargando, setOcrCargando] = useState(false);
   /** payment_bolivares del pago seleccionado en el modal Detalle (si es BS). */
   const [bolivaresSel, setBolivaresSel] = useState<PaymentBolivar[] | null>(null);
   /** URL firmada del comprobante BS (bucket privado). */
@@ -401,7 +393,6 @@ function MisPagosContent() {
     setShowSearch(false);
     setMiembroSearch("");
     setFormData(formDataInicial());
-    limpiarComprobante();
   };
 
   const toggleMonth = (month_number: number, year_number: number) => {
@@ -514,8 +505,6 @@ function MisPagosContent() {
   const excedenteBloquea =
     hayExcedente && !(formData.metodo_pago === "efectivo" && formData.necesita_vuelto);
 
-  const needsComprobante = (metodo: MetodoPago) => metodo !== "efectivo";
-
   // Tasa BCV: se carga al elegir el método BS (para mostrar equivalente USD).
   useEffect(() => {
     if (formData.metodo_pago !== "bs" || tasaBcv !== null) return;
@@ -573,43 +562,6 @@ function MisPagosContent() {
     })();
     return () => { cancelado = true; };
   }, [modalOpen, selectedPago]);
-
-  /**
-   * Al subir comprobante en método BS: comprimir + OCR para PRELLENAR
-   * monto/banco/referencia. El miembro edita y confirma antes de enviar.
-   */
-  const handleComprobanteChange = async (file: File | null) => {
-    if (!file) {
-      limpiarComprobante();
-      return;
-    }
-    const version = ++comprobanteVersionRef.current;
-    setComprobante(file);
-    if (formData.metodo_pago !== "bs" || !esImagenComprimible(file)) return;
-    setOcrCargando(true);
-    try {
-      const datos = await leerComprobante(file);
-      if (version !== comprobanteVersionRef.current) return;
-      setFormData((prev) => ({
-        ...prev,
-        amount_bs: datos.amount_bs > 0 ? String(datos.amount_bs) : prev.amount_bs,
-        bank: datos.bank || prev.bank,
-        reference_number: (datos.reference_number || prev.reference_number).replace(/\D/g, ""),
-      }));
-    } catch {
-      if (version !== comprobanteVersionRef.current) return;
-      showToast(messages.bolivares.ocrError, "warning");
-    } finally {
-      if (version === comprobanteVersionRef.current) setOcrCargando(false);
-    }
-  };
-
-  /** Quita el comprobante e invalida cualquier OCR en vuelo. */
-  const limpiarComprobante = () => {
-    comprobanteVersionRef.current++;
-    setComprobante(null);
-    setOcrCargando(false);
-  };
 
   const handleSubmitPago = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -699,10 +651,6 @@ function MisPagosContent() {
         }
         if (!/^\d{6,}$/.test(formData.reference_number.trim())) {
           showToast(messages.bolivares.referenciaRequerida, "warning");
-          return;
-        }
-        if (MOSTRAR_CARGA_COMPROBANTE && !comprobante) {
-          showToast(messages.bolivares.comprobanteRequerido, "warning");
           return;
         }
       }
@@ -797,38 +745,24 @@ function MisPagosContent() {
       let pagoCreadoId = "";
 
       if (esBs) {
-        // ── Flujo PROPIO de bolívares: SIEMPRE pendiente (concilia super_admin
-        // en el módulo Pagos). Nunca auto-aprueba, incluso si es super_admin.
-        // Si hay imagen (carga oculta por ahora), se comprime y sube a
-        // payments/<id>/comprobante.<ext>.
-        const imagen = comprobante ? await comprimirImagen(comprobante) : null;
+        // ── Flujo PROPIO de bolívares (pendiente para miembro, aprobado para super_admin).
         const pagoBs = await bolivaresService.crearPago({
           user_id: targetId,
           detalles: detallesEsperados,
           amount_bs: montoBsNum,
           bank: bancoNormalizado,
           reference_number: formData.reference_number || undefined,
-          comprobante: imagen,
+          comprobante: null,
           payment_note: paymentNote,
           paid_at: formData.fecha_pago,
         });
         pagoCreadoId = pagoBs.id;
       } else {
         // ── Efectivo / Binance: flujo existente SIN cambios.
-        let comprobanteUrl = "";
-        if (needsComprobante(formData.metodo_pago) && comprobante) {
-          const fileName = `${targetId}/${crypto.randomUUID()}_${comprobante.name}`;
-          const { error: uploadError } = await supabase.storage.from("comprobantes").upload(fileName, comprobante);
-          if (uploadError) throw uploadError;
-          const { data: urlData } = supabase.storage.from("comprobantes").getPublicUrl(fileName);
-          comprobanteUrl = urlData.publicUrl;
-        }
-
         const useAutoApprove = isAdmin;
         const pagoInput = {
           user_id: targetId,
           payment_method: formData.metodo_pago,
-          receipt_url: comprobanteUrl || undefined,
           bill_code: formData.codigo_billete || undefined,
           payment_note: paymentNote,
           detalles: detallesEsperados,
@@ -859,7 +793,6 @@ function MisPagosContent() {
         "success"
       );
       setFormData(formDataInicial());
-      limpiarComprobante();
       setSubmitted(false);
       await fetchMisPagosData();
       await reloadPendientes();
@@ -2048,21 +1981,33 @@ function MisPagosContent() {
                   </div>
                 )}
 
-                {/* Campos BS: monto en bolívares + banco + referencia (OCR prellena) */}
+                {/* Campos BS: monto en bolívares + banco + referencia (modal OCR prellena) */}
                 {!formData.solicitar_suspension && formData.metodo_pago === "bs" && (
                   <div className="p-3 bg-gym-bg rounded-xl border border-gym-border space-y-3">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                       <p className="text-sm font-medium text-gym-muted">{messages.bolivares.datosBs}</p>
-                      <button
-                        type="button"
-                        onClick={() => setShowDatosBancarios(true)}
-                        title={messages.bolivares.datosPago.titulo}
-                        aria-label={messages.bolivares.datosPago.titulo}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-gym-primary bg-gym-primary/10 border border-gym-primary/30 rounded-lg hover:bg-gym-primary/20 transition-colors"
-                      >
-                        <Landmark className="w-4 h-4" />
-                        {messages.bolivares.datosPago.titulo}
-                      </button>
+                      <div className="grid grid-cols-2 sm:flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowLecturaImagen(true)}
+                          title={messages.bolivares.lecturaImagen.modalTitulo}
+                          aria-label={messages.bolivares.lecturaImagen.modalTitulo}
+                          className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-gym-text bg-gym-surface border border-gym-border rounded-lg hover:border-gym-primary hover:text-gym-primary transition-colors"
+                        >
+                          <Upload className="w-4 h-4 flex-shrink-0" />
+                          <span className="truncate">{messages.bolivares.lecturaImagen.boton}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowDatosBancarios(true)}
+                          title={messages.bolivares.datosPago.titulo}
+                          aria-label={messages.bolivares.datosPago.titulo}
+                          className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-gym-primary bg-gym-primary/10 border border-gym-primary/30 rounded-lg hover:bg-gym-primary/20 transition-colors"
+                        >
+                          <Landmark className="w-4 h-4 flex-shrink-0" />
+                          <span className="truncate">{messages.bolivares.datosPago.titulo}</span>
+                        </button>
+                      </div>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
@@ -2092,30 +2037,8 @@ function MisPagosContent() {
                         />
                       </div>
                     </div>
-                    {ocrCargando && (
-                      <div className="flex items-center gap-2 text-xs text-gym-primary">
-                        <div className="w-3.5 h-3.5 border-2 border-gym-primary border-t-transparent rounded-full animate-spin" />
-                        {messages.bolivares.ocrLeyendo}
-                      </div>
-                    )}
                     <p className="text-[11px] text-gym-muted">{messages.bolivares.prefillEditable}</p>
                   </div>
-                )}
-
-                {/* Comprobante for non-cash */}
-                {MOSTRAR_CARGA_COMPROBANTE && !formData.solicitar_suspension && needsComprobante(formData.metodo_pago) && (
-                  <ComprobanteInput
-                    file={comprobante}
-                    onSelect={(file) => void handleComprobanteChange(file)}
-                    procesando={ocrCargando}
-                    label={messages.bolivares.comprobanteLabel}
-                    obligatorio={formData.metodo_pago === "bs"}
-                    textoVacio={
-                      formData.metodo_pago === "bs"
-                        ? messages.bolivares.subirComprobante
-                        : messages.bolivares.adjuntarImagenPdf
-                    }
-                  />
                 )}
 
                 {/* Date */}
@@ -2180,7 +2103,6 @@ function MisPagosContent() {
                 <div className="flex gap-2">
                   <Button type="button" variant="secondary" className="flex-1" onClick={() => {
                     setFormData(formDataInicial());
-                    limpiarComprobante();
                     setSubmitted(false);
                   }}>
                     Cancelar
@@ -2375,6 +2297,20 @@ function MisPagosContent() {
           <DatosPagoBs info={gymConfig?.bs_bank_info} />
         </div>
       </Modal>
+
+      {/* Modal de lectura inteligente de comprobante en Bs */}
+      <ModalLecturaComprobante
+        isOpen={showLecturaImagen}
+        onClose={() => setShowLecturaImagen(false)}
+        onApply={(datos) => {
+          setFormData((prev) => ({
+            ...prev,
+            amount_bs: datos.amount_bs > 0 ? String(datos.amount_bs) : prev.amount_bs,
+            bank: datos.bank || prev.bank,
+            reference_number: (datos.reference_number || prev.reference_number).replace(/\D/g, ""),
+          }));
+        }}
+      />
 
       {/* Detail Modal */}
       <Modal isOpen={modalOpen} onClose={() => setModalOpen(false)} title="Detalle del Pago">

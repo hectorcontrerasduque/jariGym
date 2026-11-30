@@ -1,10 +1,15 @@
 import { describe, it, expect } from "vitest";
 import {
+  analizarTextoComprobante,
+  aprenderPatronDeFilas,
   extraerDatos,
+  extraerFilasJson,
   extraerMonto,
   extraerBanco,
   extraerReferencia,
+  obtenerCatalogoPatronesBase,
   parseNumero,
+  resolverDatosDesdeFilas,
 } from "@/lib/features/pagos/ocr";
 
 describe("ocr — parseNumero (separadores latinos/anglos)", () => {
@@ -161,5 +166,98 @@ describe("ocr — extraerDatos (integración)", () => {
     expect(datos.amount_bs).toBe(1_500_000);
     expect(datos.bank).toBe("Banco de Venezuela");
     expect(datos.reference_number).toBe("0012345678");
+  });
+});
+
+describe("ocr — JSON de filas y aprendizaje por banco", () => {
+  it("convierte el comprobante en filas de JSON (clave + valor) y pre-casa los 3 campos", () => {
+    const recibo = `
+      COMPROBANTE DE PAGO MÓVIL
+      Banco destino: 0134 Mercantil
+      Banco emisor: 0102 Banco de Venezuela
+      Monto: 1.500.000,00 Bs
+      Nro. de operación: 0012345678
+    `;
+    const analisis = analizarTextoComprobante(recibo);
+    expect(analisis.bancoDetectado).toBe("Banco de Venezuela");
+    expect(analisis.filas.find((f) => f.campo === "bank")?.claveNormalizada).toBe("banco emisor");
+    expect(analisis.filas.find((f) => f.campo === "amount_bs")?.claveNormalizada).toBe("monto");
+    expect(analisis.filas.find((f) => f.campo === "reference_number")?.claveNormalizada).toBe(
+      "nro. de operacion"
+    );
+    expect(analisis.datos).toEqual({
+      amount_bs: 1_500_000,
+      bank: "Banco de Venezuela",
+      reference_number: "0012345678",
+    });
+  });
+
+  it("extrae pares cuando la etiqueta viene en una línea y el valor en la siguiente", () => {
+    const recibo = `
+      Banco emisor
+      0102 Banco de Venezuela
+      Monto
+      2.350,50 Bs
+      Referencia
+      99887766
+    `;
+    const filas = extraerFilasJson(recibo);
+    expect(filas.map((f) => [f.claveNormalizada, f.valor])).toEqual([
+      ["banco emisor", "0102 Banco de Venezuela"],
+      ["monto", "2.350,50 Bs"],
+      ["referencia", "99887766"],
+    ]);
+  });
+
+  it("aprende las etiquetas de un banco nuevo manteniendo 1 solo registro por banco y las aplica en el siguiente comprobante", () => {
+    const reciboBancamiga = `
+      Institución pagadora: Bancamiga
+      Comprobante interno: 77441122
+      Débito aplicado: 3.400,00
+    `;
+    const inicial = analizarTextoComprobante(reciboBancamiga, obtenerCatalogoPatronesBase());
+    // El usuario casa cada fila en la modal con el selector
+    const filasMapeadas = inicial.filas.map((f) => {
+      if (f.claveNormalizada === "institucion pagadora") return { ...f, campo: "bank" as const };
+      if (f.claveNormalizada === "comprobante interno") {
+        return { ...f, campo: "reference_number" as const };
+      }
+      if (f.claveNormalizada === "debito aplicado") return { ...f, campo: "amount_bs" as const };
+      return f;
+    });
+
+    const datosSeleccionados = resolverDatosDesdeFilas(filasMapeadas);
+    expect(datosSeleccionados).toEqual({
+      bank: "Bancamiga",
+      reference_number: "77441122",
+      amount_bs: 3400,
+    });
+
+    // Aprende el patrón para Bancamiga
+    const catalogoAprendido = aprenderPatronDeFilas(
+      obtenerCatalogoPatronesBase(),
+      datosSeleccionados.bank,
+      filasMapeadas
+    );
+    // Verifica que solo exista 1 registro para Bancamiga incluso si se vuelve a entrenar
+    const catalogoReentrenado = aprenderPatronDeFilas(
+      catalogoAprendido,
+      "Bancamiga",
+      filasMapeadas
+    );
+    expect(catalogoReentrenado.bancos.filter((b) => b.banco === "Bancamiga")).toHaveLength(1);
+
+    // Próximo comprobante de Bancamiga con ese formato: lo reconoce automáticamente
+    const segundoRecibo = `
+      Institución pagadora: Bancamiga
+      Comprobante interno: 88990011
+      Débito aplicado: 5.120,75
+    `;
+    const segundoAnalisis = analizarTextoComprobante(segundoRecibo, catalogoReentrenado);
+    expect(segundoAnalisis.datos).toEqual({
+      bank: "Bancamiga",
+      reference_number: "88990011",
+      amount_bs: 5120.75,
+    });
   });
 });

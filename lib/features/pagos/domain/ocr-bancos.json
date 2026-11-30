@@ -1,0 +1,36 @@
+{
+  "bancos": [
+    {
+      "banco": "Banco de Venezuela",
+      "campos": {
+        "bank": ["banco emisor", "banco origen", "emisor"],
+        "reference_number": ["nro. de operacion", "nro de operacion", "numero de la operacion", "operacion", "referencia"],
+        "amount_bs": ["monto", "monto total", "importe"]
+      }
+    },
+    {
+      "banco": "Mercantil",
+      "campos": {
+        "bank": ["banco emisor", "banco origen", "banco"],
+        "reference_number": ["referencia", "nro. de referencia", "numero de referencia", "operacion"],
+        "amount_bs": ["monto", "monto bs", "importe"]
+      }
+    },
+    {
+      "banco": "Banesco",
+      "campos": {
+        "bank": ["banco emisor", "banco origen", "banco"],
+        "reference_number": ["referencia", "nro. de referencia", "numero de referencia", "recibo", "operacion"],
+        "amount_bs": ["monto", "monto total", "importe"]
+      }
+    },
+    {
+      "banco": "BBVA Provincial",
+      "campos": {
+        "bank": ["banco emisor", "banco origen", "banco"],
+        "reference_number": ["operacion", "nro. de operacion", "referencia"],
+        "amount_bs": ["importe", "monto", "monto total"]
+      }
+    }
+  ]
+}

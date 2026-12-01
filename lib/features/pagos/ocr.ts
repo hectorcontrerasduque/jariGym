@@ -8,12 +8,19 @@
  * bundle inicial ni el entorno de tests/server.
  *
  * Estrategia de extracción (heurística simple sobre el texto del recibo):
- * - monto en Bs: número grande (> 100) con posible separador de miles / "Bs".
- * - banco: nombre de los bancos venezolanos conocidos (Mercantil, Banesco…).
- * - referencia: número junto a "referencia", "nro. operación", "transacción".
+ * - monto en Bs: número grande con separador de miles / "Bs" / etiqueta "Monto".
+ * - banco: nombre de los bancos venezolanos conocidos o código SUDEBAN (0102…).
+ * - referencia: número junto a "referencia", "nro. de operación", "transacción".
+ * - fecha de pago: fecha junto a la etiqueta "Fecha" (→ ISO YYYY-MM-DD).
+ * - nota: texto junto a "Concepto", "Motivo", "Nota"…
+ *
+ * Si la pasada por defecto no encuentra el monto (típico en modo oscuro: texto
+ * blanco sobre píldora gris), se rescatan dos pasadas de preprocesado:
+ * "otsu-medio" (fondos oscuros) y "mediana-celdas" (píldoras con texto claro
+ * sobre fondo claro). Solo se agregan al texto las líneas con monto.
  */
 
-import { bancosEnTexto, canonicalizarBanco } from "./domain/bancos";
+import { bancosEnTexto, bancoPorCodigoEnTexto, canonicalizarBanco } from "./domain/bancos";
 import catalogoBaseJson from "./domain/ocr-bancos.json";
 
 /** Resultado del OCR — campos editables por el usuario antes de enviar. */
@@ -24,10 +31,20 @@ export interface DatosComprobante {
   bank: string;
   /** Referencia / nro. de operación detectado ("" si no se encontró). */
   reference_number: string;
+  /** Fecha de pago en ISO YYYY-MM-DD ("" si no se encontró). */
+  paid_at: string;
+  /** Nota/concepto del pago ("" si no se encontró). */
+  payment_note: string;
 }
 
 /** Campo del formulario de pago al que puede casarse una fila del JSON del comprobante. */
-export type CampoDestinoOcr = "bank" | "reference_number" | "amount_bs" | "";
+export type CampoDestinoOcr =
+  | "bank"
+  | "reference_number"
+  | "amount_bs"
+  | "paid_at"
+  | "payment_note"
+  | "";
 
 /** Fila individual del JSON extraído de la imagen del comprobante. */
 export interface FilaJsonComprobante {
@@ -49,6 +66,8 @@ export interface PatronBancoOcr {
     bank: string[];
     reference_number: string[];
     amount_bs: string[];
+    paid_at: string[];
+    payment_note: string[];
   };
 }
 
@@ -74,6 +93,9 @@ export function obtenerCatalogoPatronesBase(): CatalogoPatronesOcr {
         bank: [...item.campos.bank],
         reference_number: [...item.campos.reference_number],
         amount_bs: [...item.campos.amount_bs],
+        // tolera catálogos guardados antes de existir estos campos
+        paid_at: [...(item.campos.paid_at ?? [])],
+        payment_note: [...(item.campos.payment_note ?? [])],
       },
     })),
   };
@@ -123,6 +145,219 @@ export async function leerComprobante(file: File): Promise<DatosComprobante> {
   return extraerDatos(texto);
 }
 
+/** Compacta espacios que el OCR suele introducir junto a separadores numéricos ("1. 000, 00" -> "1.000,00"). */
+function compactarNumerosConEspacios(texto: string): string {
+  return texto
+    .replace(/(\d)\s+([.,])\s*(\d)/g, "$1$2$3")
+    .replace(/(\d)\s*([.,])\s+(\d)/g, "$1$2$3");
+}
+
+/* eslint-disable security/detect-object-injection -- índices numéricos sobre arrays tipados de píxeles */
+
+/** Modos de preprocesado de rescate (solo corren si la pasada por defecto no ve el monto). */
+type ModoPreprocesado = "otsu-medio" | "mediana-celdas";
+
+/** Píxeles máximos al normalizar (evita OOM en fotos de varios MP). */
+const MAX_PX_PREPROCESO = 8_000_000;
+
+/**
+ * En navegador, genera una imagen binarizada con el modo indicado:
+ * - `otsu-medio`: Otsu global + corte en el punto medio (fondos oscuros con
+ *   texto blanco sobre píldora gris, como el monto de Pago Móvil BDV).
+ * - `mediana-celdas`: umbral por celda 16px con mediana ±45 (captura el texto
+ *   blanco sobre píldora en recibos de fondo claro, sin ensuciar el resto).
+ */
+async function preprocesarImagenOcr(file: File, modo: ModoPreprocesado): Promise<Blob | File> {
+  if (typeof document === "undefined" || typeof createImageBitmap !== "function") {
+    return file;
+  }
+  try {
+    const bitmap = await createImageBitmap(file);
+    const escala =
+      bitmap.width * bitmap.height > MAX_PX_PREPROCESO
+        ? Math.sqrt(MAX_PX_PREPROCESO / (bitmap.width * bitmap.height))
+        : 1;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * escala));
+    canvas.height = Math.max(1, Math.round(bitmap.height * escala));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return file;
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const w = canvas.width;
+    const h = canvas.height;
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const d = imgData.data;
+    const n = w * h;
+    const lum = new Float32Array(n);
+    for (let i = 0; i < n; i += 1) {
+      const o = i * 4;
+      const a = d[o + 3] / 255;
+      const l = 0.299 * d[o] + 0.587 * d[o + 1] + 0.114 * d[o + 2];
+      lum[i] = l * a + 255 * (1 - a); // alfa 0 → blanco (canvas sobre fondo claro)
+    }
+    const suave = suavizarLum(lum, w, h);
+    const bin = modo === "otsu-medio" ? binarizarOtsuMedio(suave) : binarizarMedianaCeldas(suave, w, h);
+    for (let i = 0; i < n; i += 1) {
+      const v = bin[i];
+      const o = i * 4;
+      d[o] = v;
+      d[o + 1] = v;
+      d[o + 2] = v;
+      d[o + 3] = 255;
+    }
+    ctx.putImageData(imgData, 0, 0);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), "image/png")
+    );
+    return blob ?? file;
+  } catch {
+    return file;
+  }
+}
+
+/** Desenfoque de caja radio 1 (suaviza el ruido JPEG sin perder el texto). */
+function suavizarLum(lum: Float32Array, w: number, h: number): Float32Array {
+  const n = w * h;
+  const tmp = new Float32Array(n);
+  const out = new Float32Array(n);
+  for (let y = 0; y < h; y += 1) {
+    const base = y * w;
+    for (let x = 0; x < w; x += 1) {
+      const i = base + x;
+      tmp[i] = (lum[base + Math.max(0, x - 1)] + lum[i] + lum[base + Math.min(w - 1, x + 1)]) / 3;
+    }
+  }
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      const i = y * w + x;
+      out[i] =
+        (tmp[Math.max(0, y - 1) * w + x] + tmp[i] + tmp[Math.min(h - 1, y + 1) * w + x]) / 3;
+    }
+  }
+  return out;
+}
+
+/** Umbral de Otsu: maximiza la varianza entre fondo y texto. */
+function umbralOtsu(lum: Float32Array): number {
+  const n = lum.length;
+  const hist = new Float64Array(256);
+  for (let i = 0; i < n; i += 1) {
+    hist[Math.max(0, Math.min(255, Math.round(lum[i])))] += 1;
+  }
+  let sumaTotal = 0;
+  for (let t = 0; t < 256; t += 1) sumaTotal += t * hist[t];
+  let sumaFondo = 0;
+  let pesoFondo = 0;
+  let mejor = -1;
+  let umbral = 128;
+  for (let t = 0; t < 256; t += 1) {
+    pesoFondo += hist[t];
+    if (pesoFondo === 0) continue;
+    const pesoFrente = n - pesoFondo;
+    if (pesoFrente === 0) break;
+    sumaFondo += t * hist[t];
+    const mediaFondo = sumaFondo / pesoFondo;
+    const mediaFrente = (sumaTotal - sumaFondo) / pesoFrente;
+    const varianza = pesoFondo * pesoFrente * (mediaFondo - mediaFrente) ** 2;
+    if (varianza > mejor) {
+      mejor = varianza;
+      umbral = t;
+    }
+  }
+  return umbral;
+}
+
+/**
+ * Otsu + corte en el punto medio con el extremo de la minoría:
+ * fondo oscuro → texto claro = minoría (corte alto, la píldora gris no pasa);
+ * fondo claro → texto oscuro = minoría (corte bajo, los grises no pasan).
+ */
+function binarizarOtsuMedio(lum: Float32Array): Uint8Array {
+  const n = lum.length;
+  const t1 = umbralOtsu(lum);
+  let arriba = 0;
+  for (let i = 0; i < n; i += 1) {
+    if (lum[i] > t1) arriba += 1;
+  }
+  const claroEsMinoria = arriba < n - arriba;
+  const corte = claroEsMinoria ? (t1 + 255) / 2 : t1 / 2;
+  const out = new Uint8Array(n);
+  for (let i = 0; i < n; i += 1) {
+    const l = lum[i];
+    out[i] = claroEsMinoria ? (l > corte ? 0 : 255) : (l < corte ? 0 : 255);
+  }
+  return out;
+}
+
+/** Umbral adaptativo por celda 16px usando la mediana local ±45. */
+function binarizarMedianaCeldas(lum: Float32Array, w: number, h: number): Uint8Array {
+  const n = w * h;
+  const c = 16;
+  const cw = Math.ceil(w / c);
+  const ch = Math.ceil(h / c);
+  const medianas = new Float32Array(cw * ch);
+  const hist = new Uint32Array(256);
+  for (let cy = 0; cy < ch; cy += 1) {
+    for (let cx = 0; cx < cw; cx += 1) {
+      hist.fill(0);
+      let total = 0;
+      const y0 = cy * c;
+      const y1 = Math.min(h, y0 + c);
+      const x0 = cx * c;
+      const x1 = Math.min(w, x0 + c);
+      for (let y = y0; y < y1; y += 1) {
+        for (let x = x0; x < x1; x += 1) {
+          hist[Math.max(0, Math.min(255, Math.round(lum[y * w + x])))] += 1;
+          total += 1;
+        }
+      }
+      let acum = 0;
+      const mitad = total / 2;
+      let mediana = 128;
+      for (let v = 0; v < 256; v += 1) {
+        acum += hist[v];
+        if (acum >= mitad) {
+          mediana = v;
+          break;
+        }
+      }
+      medianas[cy * cw + cx] = mediana;
+    }
+  }
+  const out = new Uint8Array(n);
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      const i = y * w + x;
+      const med = medianas[Math.floor(y / c) * cw + Math.floor(x / c)];
+      const l = lum[i];
+      out[i] = l > med + 45 || l < med - 45 ? 0 : 255;
+    }
+  }
+  return out;
+}
+
+/* eslint-enable security/detect-object-injection */
+
+/**
+ * Une SOLO las líneas con monto de una pasada de rescate (sin duplicar las ya
+ * leídas): se añaden al final para que las líneas correctas de la pasada por
+ * defecto ganen en el "primer match" de los extractores.
+ */
+function agregarLineasMonto(base: string, extra: string): string {
+  if (!extra.trim()) return base;
+  const existentes = new Set(
+    base
+      .split("\n")
+      .map((l) => l.replace(/\s+/g, " ").trim().toLowerCase())
+      .filter(Boolean)
+  );
+  const nuevas = extra
+    .split("\n")
+    .map((l) => l.replace(/\s+/g, " ").trim())
+    .filter((l) => l && !existentes.has(l.toLowerCase()) && extraerMonto(l) > 0);
+  return nuevas.length > 0 ? `${base}\n${nuevas.join("\n")}` : base;
+}
+
 /** OCR puro: devuelve el texto completo de la imagen. */
 async function reconocerTexto(file: File): Promise<string> {
   // Lazy: tesseract.js pesa; solo se carga cuando el miembro sube una imagen.
@@ -130,7 +365,26 @@ async function reconocerTexto(file: File): Promise<string> {
   const worker = await createWorker("spa"); // español: recibos en Bs
   try {
     const { data } = await worker.recognize(file);
-    return data.text || "";
+    let texto = data.text || "";
+
+    // Si la pasada por defecto no ve el monto (típico en modo oscuro: texto
+    // blanco sobre píldora gris), se rescatan pasadas con preprocesado. Solo
+    // se añaden líneas con monto para no contaminar el resto de campos.
+    if (extraerMonto(texto) === 0) {
+      await worker.setParameters({ user_defined_dpi: "300" });
+
+      const imgOtsu = await preprocesarImagenOcr(file, "otsu-medio");
+      const { data: dataOtsu } = await worker.recognize(imgOtsu);
+      texto = agregarLineasMonto(texto, dataOtsu.text || "");
+
+      if (extraerMonto(texto) === 0) {
+        const imgMediana = await preprocesarImagenOcr(file, "mediana-celdas");
+        const { data: dataMediana } = await worker.recognize(imgMediana);
+        texto = agregarLineasMonto(texto, dataMediana.text || "");
+      }
+    }
+
+    return texto;
   } finally {
     await worker.terminate();
   }
@@ -141,24 +395,109 @@ async function reconocerTexto(file: File): Promise<string> {
  * Exportada para unit-tests sin ejecutar tesseract.
  */
 export function extraerDatos(texto: string): DatosComprobante {
-  const limpio = texto.replace(/\u00a0/g, " ");
+  const limpio = compactarNumerosConEspacios(texto.replace(/\u00a0/g, " "));
   return {
     amount_bs: extraerMonto(limpio),
     bank: extraerBanco(limpio),
     reference_number: extraerReferencia(limpio),
+    paid_at: extraerFecha(limpio),
+    payment_note: extraerNota(limpio),
   };
+}
+
+/** Fechas de vencimiento/expiración: NO son la fecha de pago. */
+const FECHA_DESCARTAR = /expira|vencimiento|caducidad|vigencia/i;
+
+/** Detecta una fecha en un valor libre y la devuelve en ISO (YYYY-MM-DD). */
+export function parseFechaDeValor(valor: string): string {
+  const t = valor.trim();
+  // DD/MM/YYYY (o DD-MM-YYYY / DD.MM.YYYY), año de 2 o 4 dígitos.
+  const dmy = t.match(/\b(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{2,4})\b/);
+  if (dmy) {
+    const dia = Number(dmy[1]);
+    const mes = Number(dmy[2]);
+    let anio = Number(dmy[3]);
+    if (anio < 100) anio += 2000;
+    if (esFechaValida(anio, mes, dia)) return aIso(anio, mes, dia);
+  }
+  // YYYY-MM-DD (o YYYY/MM/DD).
+  const iso = t.match(/\b(\d{4})[-/](\d{2})[-/](\d{2})\b/);
+  if (iso) {
+    const anio = Number(iso[1]);
+    const mes = Number(iso[2]);
+    const dia = Number(iso[3]);
+    if (esFechaValida(anio, mes, dia)) return aIso(anio, mes, dia);
+  }
+  return "";
+}
+
+function esFechaValida(anio: number, mes: number, dia: number): boolean {
+  if (anio < 2000 || anio > 2100 || mes < 1 || mes > 12 || dia < 1) return false;
+  const d = new Date(Date.UTC(anio, mes - 1, dia));
+  return d.getUTCFullYear() === anio && d.getUTCMonth() === mes - 1 && d.getUTCDate() === dia;
+}
+
+function aIso(anio: number, mes: number, dia: number): string {
+  return `${anio}-${String(mes).padStart(2, "0")}-${String(dia).padStart(2, "0")}`;
+}
+
+/** Fecha de pago del recibo: la etiqueta "Fecha" (o "Fecha y hora", "Fecha de pago"). */
+export function extraerFecha(texto: string): string {
+  const lineas = texto
+    .split("\n")
+    .map((l) => l.replace(/\s+/g, " ").trim())
+    .filter((l) => l !== "");
+  for (const linea of lineas) {
+    if (!/fecha/i.test(linea) || FECHA_DESCARTAR.test(linea)) continue;
+    const iso = parseFechaDeValor(linea);
+    if (iso) return iso;
+  }
+  return "";
+}
+
+/** Etiquetas de la nota/concepto del pago. */
+const ETIQUETA_NOTA = /concepto|motivo|descripci[oó]n|nota|comentario/i;
+
+/** Nota/concepto del pago ("Concepto: alonso" → "alonso"). */
+export function extraerNota(texto: string): string {
+  const lineas = texto
+    .split("\n")
+    .map((l) => l.replace(/\s+/g, " ").trim())
+    .filter((l) => l !== "");
+  for (let i = 0; i < lineas.length; i += 1) {
+    const linea = lineas.at(i) ?? "";
+    if (!ETIQUETA_NOTA.test(linea)) continue;
+    const pos = linea.indexOf(":");
+    if (pos >= 0) {
+      const valor = linea.slice(pos + 1).trim();
+      if (valor) return valor;
+    } else {
+      // Etiqueta sin ":": el valor puede seguir en la misma línea.
+      const resto = linea.replace(ETIQUETA_NOTA, "").replace(/^[:\s]+/, "").trim();
+      if (resto) return resto;
+    }
+    // Etiqueta sola: el valor viene en la línea siguiente (si es texto simple).
+    const siguiente = lineas.at(i + 1) ?? "";
+    if (siguiente && !siguiente.includes(":") && !ETIQUETA_NOTA.test(siguiente)) {
+      return siguiente;
+    }
+  }
+  return "";
 }
 
 /**
  * Monto en Bs. El recibo siempre lo identifica de alguna de estas formas:
  * 1. Número junto a la etiqueta "Monto" ("Monto: 1.500.000,00").
  * 2. Número marcado con "Bs" en una línea de monto/total/importe.
- * 3. Número marcado con "Bs" (al inicio o al final) en cualquier otra línea.
+ * 3. Número marcado con "Bs" (al inicio o al final) en cualquier otra línea
+ *    (como el monto suelto "1.000,00 Bs" sin etiqueta en Pago Móvil BDV).
+ * 4. Línea que SOLO contiene un número con formato de monto ("1.000,00"):
+ *    el OCR a veces pierde la "Bs" del banner del comprobante.
  * Sin ninguna de esas señales devuelve 0: preferimos dejar el campo vacío a
  * colar el número de operación, destino o cuenta.
  */
 export function extraerMonto(texto: string): number {
-  const lineas = texto
+  const lineas = compactarNumerosConEspacios(texto)
     .split("\n")
     .map((l) => l.replace(/\s+/g, " ").trim())
     .filter((l) => l !== "");
@@ -167,7 +506,7 @@ export function extraerMonto(texto: string): number {
   for (const linea of lineas) {
     const m = linea.match(ETIQUETA_MONTO_NUM);
     const valor = parseNumero(m?.[1] ?? "");
-    if (valor >= 100) return valor;
+    if (valor > 0) return valor;
   }
 
   // 2. Número con "Bs" en una línea de monto/total/importe.
@@ -177,20 +516,46 @@ export function extraerMonto(texto: string): number {
     if (valor > 0) return valor;
   }
 
-  // 3. Número con "Bs" en cualquier otra línea (evitando operación/datos/destino).
+  // 3. Número con "Bs" en cualquier otra línea (evitando líneas de operación/destino),
+  //    y si aún no hay, en cualquier línea que tenga explícitamente "Bs".
   const permitidas = lineas.filter((l) => !LINEA_NO_MONTO.test(l));
-  return mayorConMoneda(permitidas.join("\n"));
+  const enPermitidas = mayorConMoneda(permitidas.join("\n"));
+  if (enPermitidas > 0) return enPermitidas;
+
+  // 4. Línea que solo es un número con formato de monto ("1.000,00" / "1000,00").
+  for (const linea of lineas) {
+    if (!esLineaMontoSuelto(linea)) continue;
+    const valor = parseNumero(linea.replace(/bs$/i, "").trim());
+    if (valor > 0) return valor;
+  }
+
+  return mayorConMoneda(lineas.join("\n"));
+}
+
+/** Línea con solo un monto ("1.000,00", "1000,00", opcionalmente "… bs"). */
+const MONTO_SUELTO = /^\d[\d.]*,\d{1,2}\s*(?:bs)?$/i;
+
+/** ¿La línea es únicamente un número con formato de monto (sin etiqueta)? */
+function esLineaMontoSuelto(linea: string): boolean {
+  if (!MONTO_SUELTO.test(linea)) return false;
+  const entero = linea.split(",")[0];
+  // ≥4 dígitos enteros o separador de miles: evita tasas sueltas ("36,50").
+  return entero.replace(/\./g, "").length >= 4 || entero.includes(".");
 }
 
 /** Mayor número marcado como moneda (Bs antes o después) en un texto. */
 function mayorConMoneda(texto: string): number {
   if (!texto) return 0;
-  const patrones = [/(\d[\d.,]*)\s*bs\b/gi, /\bbs\.?\s*(\d[\d.,]*)/gi];
+  const compactado = compactarNumerosConEspacios(texto);
+  const patrones = [
+    /(\d[\d.,]*)\s*(?:bs|b5|8s)\b\.?/gi,
+    /\b(?:bs|b5)\.?\s*(\d[\d.,]*)/gi,
+  ];
   let mejor = 0;
   for (const patron of patrones) {
-    for (const m of texto.matchAll(patron)) {
+    for (const m of compactado.matchAll(patron)) {
       const valor = parseNumero(m[1] ?? "");
-      if (valor > mejor && valor >= 100) mejor = valor;
+      if (valor > mejor && valor > 0) mejor = valor;
     }
   }
   return mejor;
@@ -243,22 +608,27 @@ function esMiles(texto: string, sep: string): boolean {
 /**
  * Banco: el recibo de pago móvil muestra banco destino y banco emisor. El
  * miembro paga DESDE su banco (emisor), así que se prioriza el banco emisor
- * (etiqueta "banco emisor/origen"; sigla BDV → Banco de Venezuela). Si no hay
- * etiqueta de emisor, se usa el primer banco conocido del texto.
+ * (etiqueta "banco emisor/origen"; sigla BDV → Banco de Venezuela, código
+ * SUDEBAN 0102 → Banco de Venezuela). Si no hay etiqueta de emisor, se usa el
+ * primer banco conocido del texto.
  */
 export function extraerBanco(texto: string): string {
-  // Etiqueta de emisor/origen: el banco puede estar en la misma línea o en la
-  // siguiente (recibos con etiqueta y valor en líneas separadas).
+  // Etiqueta de emisor/origen: el banco puede estar en la misma línea (nombre
+  // o código SUDEBAN "0102****6152") o en la siguiente.
   let buscarEnSiguiente = false;
   for (const linea of texto.split("\n")) {
     if (buscarEnSiguiente) {
       const enSiguiente = buscarBancoEn(linea);
       if (enSiguiente) return enSiguiente;
+      const codigoSiguiente = bancoPorCodigoEnTexto(linea);
+      if (codigoSiguiente) return codigoSiguiente;
       buscarEnSiguiente = false;
     }
     if (!ETIQUETA_EMISOR.test(linea)) continue;
     const enLinea = buscarBancoEn(linea);
     if (enLinea) return enLinea;
+    const codigoEnLinea = bancoPorCodigoEnTexto(linea);
+    if (codigoEnLinea) return codigoEnLinea;
     buscarEnSiguiente = true;
   }
 
@@ -312,7 +682,13 @@ const ETIQUETAS_SOLAS = new Set([
   "recibo",
   "transaccion",
   "fecha",
+  "fecha de pago",
+  "fecha y hora",
   "concepto",
+  "motivo",
+  "descripcion",
+  "nota",
+  "comentario",
 ]);
 
 function esEtiquetaSola(linea: string): boolean {
@@ -329,8 +705,7 @@ const PREFIJO_SIN_DOS_PUNTOS =
 export function extraerFilasJson(
   texto: string
 ): Array<Omit<FilaJsonComprobante, "campo">> {
-  const lineas = texto
-    .replace(/\u00a0/g, " ")
+  const lineas = compactarNumerosConEspacios(texto.replace(/\u00a0/g, " "))
     .split("\n")
     .map((l) => l.replace(/\s+/g, " ").trim())
     .filter((l) => l !== "");
@@ -394,7 +769,13 @@ export function extraerFilasJson(
       continue;
     }
 
-    // 4) Línea suelta (encabezado de banco, monto suelto, etc.).
+    // 4) Monto suelto sin nombre de campo (ej. "1.000,00 Bs" o "1.000,00" en Pago Móvil BDV).
+    if (mayorConMoneda(linea) > 0 || esLineaMontoSuelto(linea)) {
+      pushFila("Monto Bs", linea);
+      continue;
+    }
+
+    // 5) Línea suelta (encabezado de banco, texto informativo, etc.).
     pushFila(`linea_${indice + 1}`, linea);
   }
 
@@ -403,9 +784,10 @@ export function extraerFilasJson(
 
 /** Extrae el primer monto numérico de una celda individual seleccionada como monto. */
 export function parseMontoDeValor(valor: string): number {
-  const directo = extraerMonto(valor);
+  const limpio = compactarNumerosConEspacios(valor);
+  const directo = extraerMonto(limpio);
   if (directo > 0) return directo;
-  const m = valor.match(/\d[\d.,]*/);
+  const m = limpio.match(/\d[\d.,]*/);
   return m?.[0] ? parseNumero(m[0]) : 0;
 }
 
@@ -413,7 +795,11 @@ export function parseMontoDeValor(valor: string): number {
 export function parseBancoDeValor(valor: string): string {
   const canonico = canonicalizarBanco(valor);
   if (canonico) return canonico;
-  return buscarBancoEn(valor);
+  // Nombre/sigla explícito gana sobre el código ("0105 - BANCO MERCANTIL").
+  const porNombre = buscarBancoEn(valor);
+  if (porNombre) return porNombre;
+  // Código SUDEBAN solo ("0102****6152", "0102").
+  return bancoPorCodigoEnTexto(valor);
 }
 
 /** Extrae solo los dígitos de referencia desde el valor de una celda. */
@@ -428,7 +814,7 @@ export function parseReferenciaDeValor(valor: string): string {
 }
 
 /**
- * Calcula los 3 datos finales del formulario a partir de las filas del JSON
+ * Calcula los 5 datos finales del formulario a partir de las filas del JSON
  * según el selector (`campo`) elegido en cada fila.
  */
 export function resolverDatosDesdeFilas(
@@ -438,22 +824,28 @@ export function resolverDatosDesdeFilas(
   const filaBanco = filas.find((f) => f.campo === "bank");
   const filaRef = filas.find((f) => f.campo === "reference_number");
   const filaMonto = filas.find((f) => f.campo === "amount_bs");
+  const filaFecha = filas.find((f) => f.campo === "paid_at");
+  const filaNota = filas.find((f) => f.campo === "payment_note");
 
   const bancoDeFila = filaBanco ? parseBancoDeValor(filaBanco.valor) : "";
   const bank = bancoDeFila || canonicalizarBanco(bancoFallback) || bancoFallback;
   const reference_number = filaRef ? parseReferenciaDeValor(filaRef.valor) : "";
   const amount_bs = filaMonto ? parseMontoDeValor(filaMonto.valor) : 0;
+  const paid_at = filaFecha ? parseFechaDeValor(filaFecha.valor) : "";
+  const payment_note = filaNota ? filaNota.valor.trim() : "";
 
   return {
     amount_bs,
     bank,
     reference_number,
+    paid_at,
+    payment_note,
   };
 }
 
 /**
  * Analiza el texto del comprobante, construye las filas del JSON y pre-selecciona
- * qué fila corresponde a Banco, Referencia y Monto en Bs:
+ * qué fila corresponde a Banco, Referencia, Monto en Bs, Fecha de pago y Nota:
  * 1. Primero aplica las etiquetas aprendidas para el banco detectado en `catalogo`.
  * 2. Si algún campo no casó por etiqueta aprendida, usa la heurística por defecto.
  */
@@ -473,6 +865,8 @@ export function analizarTextoComprobante(
   const clavesBank = new Set((patronBanco?.campos.bank ?? []).map(normalizarClaveOcr));
   const clavesRef = new Set((patronBanco?.campos.reference_number ?? []).map(normalizarClaveOcr));
   const clavesMonto = new Set((patronBanco?.campos.amount_bs ?? []).map(normalizarClaveOcr));
+  const clavesFecha = new Set((patronBanco?.campos.paid_at ?? []).map(normalizarClaveOcr));
+  const clavesNota = new Set((patronBanco?.campos.payment_note ?? []).map(normalizarClaveOcr));
 
   const filas: FilaJsonComprobante[] = filasCrudas.map((f) => ({ ...f, campo: "" }));
 
@@ -488,6 +882,8 @@ export function analizarTextoComprobante(
   let tieneBank = asignarPrimeroPorClave(clavesBank, "bank");
   let tieneRef = asignarPrimeroPorClave(clavesRef, "reference_number");
   let tieneMonto = asignarPrimeroPorClave(clavesMonto, "amount_bs");
+  let tieneFecha = asignarPrimeroPorClave(clavesFecha, "paid_at");
+  let tieneNota = asignarPrimeroPorClave(clavesNota, "payment_note");
 
   // Paso 2: fallback heurístico para los campos que no hayan casado por plantilla
   if (!tieneBank && heuristica.bank) {
@@ -539,6 +935,27 @@ export function analizarTextoComprobante(
     }
   }
 
+  if (!tieneFecha && heuristica.paid_at) {
+    const filaFecha = filas.find(
+      (f) => f.campo === "" && parseFechaDeValor(f.valor) === heuristica.paid_at
+    );
+    if (filaFecha) {
+      filaFecha.campo = "paid_at";
+      tieneFecha = true;
+    }
+  }
+
+  if (!tieneNota && heuristica.payment_note) {
+    const nota = heuristica.payment_note;
+    const filaNota = filas.find(
+      (f) => f.campo === "" && f.valor.trim().toLowerCase() === nota.toLowerCase()
+    );
+    if (filaNota) {
+      filaNota.campo = "payment_note";
+      tieneNota = true;
+    }
+  }
+
   const datosResueltos = resolverDatosDesdeFilas(filas, bancoDetectado);
   return {
     textoCrudo: limpio,
@@ -548,6 +965,8 @@ export function analizarTextoComprobante(
       amount_bs: datosResueltos.amount_bs || heuristica.amount_bs,
       bank: datosResueltos.bank || heuristica.bank,
       reference_number: datosResueltos.reference_number || heuristica.reference_number,
+      paid_at: datosResueltos.paid_at || heuristica.paid_at,
+      payment_note: datosResueltos.payment_note || heuristica.payment_note,
     },
   };
 }
@@ -582,14 +1001,16 @@ export function aprenderPatronDeFilas(
     ? {
         banco: bancoCanonico,
         campos: {
-          bank: [...existente.campos.bank],
-          reference_number: [...existente.campos.reference_number],
-          amount_bs: [...existente.campos.amount_bs],
+          bank: [...(existente.campos.bank ?? [])],
+          reference_number: [...(existente.campos.reference_number ?? [])],
+          amount_bs: [...(existente.campos.amount_bs ?? [])],
+          paid_at: [...(existente.campos.paid_at ?? [])],
+          payment_note: [...(existente.campos.payment_note ?? [])],
         },
       }
     : {
         banco: bancoCanonico,
-        campos: { bank: [], reference_number: [], amount_bs: [] },
+        campos: { bank: [], reference_number: [], amount_bs: [], paid_at: [], payment_note: [] },
       };
 
   const registrarClave = (lista: string[], claveNorm: string): string[] => {
@@ -609,6 +1030,10 @@ export function aprenderPatronDeFilas(
       );
     } else if (fila.campo === "amount_bs") {
       actual.campos.amount_bs = registrarClave(actual.campos.amount_bs, fila.claveNormalizada);
+    } else if (fila.campo === "paid_at") {
+      actual.campos.paid_at = registrarClave(actual.campos.paid_at, fila.claveNormalizada);
+    } else if (fila.campo === "payment_note") {
+      actual.campos.payment_note = registrarClave(actual.campos.payment_note, fila.claveNormalizada);
     }
   }
 

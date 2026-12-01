@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Sparkles } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Sparkles } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
 import { ComprobanteInput } from "@/components/pagos/comprobante-input";
@@ -42,6 +42,7 @@ export function ModalLecturaComprobante({
   );
   const [filas, setFilas] = useState<FilaJsonComprobante[]>([]);
   const [bancoDetectado, setBancoDetectado] = useState("");
+  const [mostrarCamposCapturados, setMostrarCamposCapturados] = useState(false);
   const versionRef = useRef(0);
 
   // Al abrir la modal, sincroniza el catálogo de patrones desde disco (+ fallback localStorage).
@@ -82,6 +83,7 @@ export function ModalLecturaComprobante({
     setProcesando(false);
     setFilas([]);
     setBancoDetectado("");
+    setMostrarCamposCapturados(false);
   };
 
   const handleClose = () => {
@@ -102,11 +104,24 @@ export function ModalLecturaComprobante({
       if (version !== versionRef.current) return;
       setFilas(resultado.filas);
       setBancoDetectado(resultado.bancoDetectado);
+
+      const yaConfigurado = Boolean(
+        resultado.datos.bank &&
+          catalogo.bancos.some((b) => b.banco === resultado.datos.bank) &&
+          resultado.datos.reference_number &&
+          resultado.datos.amount_bs > 0
+      );
+      // Cerrada si el banco ya está configurado y los 3 datos se reconocieron;
+      // abierta si es primera vez o falta casar algún campo.
+      setMostrarCamposCapturados(!yaConfigurado);
+
       if (
         resultado.filas.length === 0 ||
         (!resultado.datos.bank &&
           !resultado.datos.reference_number &&
-          resultado.datos.amount_bs <= 0)
+          resultado.datos.amount_bs <= 0 &&
+          !resultado.datos.paid_at &&
+          !resultado.datos.payment_note)
       ) {
         showToast(messages.bolivares.ocrSinResultado, "warning");
       }
@@ -156,7 +171,9 @@ export function ModalLecturaComprobante({
   const hayAlgunDato =
     Boolean(datosResueltos.bank) ||
     Boolean(datosResueltos.reference_number) ||
-    datosResueltos.amount_bs > 0;
+    datosResueltos.amount_bs > 0 ||
+    Boolean(datosResueltos.paid_at) ||
+    Boolean(datosResueltos.payment_note);
 
   const handleAceptar = () => {
     if (datosResueltos.bank && filas.length > 0) {
@@ -213,7 +230,7 @@ export function ModalLecturaComprobante({
           </div>
         )}
 
-        {/* 2. Previsualización de los 3 datos a llevar a Mis Pagos */}
+        {/* 2. Previsualización de los 5 datos a llevar a Mis Pagos */}
         {file && !procesando && (
           <div className="p-3 rounded-xl bg-gym-bg border border-gym-border space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -266,114 +283,166 @@ export function ModalLecturaComprobante({
                 </span>
               </div>
             </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <div className="p-2 rounded-lg bg-gym-surface border border-gym-border">
+                <span className="block text-[11px] text-gym-muted">
+                  {messages.bolivares.lecturaImagen.selectorFecha}
+                </span>
+                <span className="font-medium text-gym-text">
+                  {datosResueltos.paid_at
+                    ? datosResueltos.paid_at.split("-").reverse().join("/")
+                    : messages.bolivares.lecturaImagen.sinValor}
+                </span>
+              </div>
+              <div className="p-2 rounded-lg bg-gym-surface border border-gym-border">
+                <span className="block text-[11px] text-gym-muted">
+                  {messages.bolivares.lecturaImagen.selectorNotas}
+                </span>
+                <span className="font-medium text-gym-text break-words">
+                  {datosResueltos.payment_note ||
+                    messages.bolivares.lecturaImagen.sinValor}
+                </span>
+              </div>
+            </div>
           </div>
         )}
 
-        {/* 3. Formulario de filas capturadas del JSON (Valor + Selector de campo) */}
+        {/* 3. Formulario colapsable de filas capturadas del JSON (Valor + Selector de campo) */}
         {file && !procesando && (
-          <div className="space-y-2">
-            <div>
-              <p className="text-xs font-semibold text-gym-text">
-                {messages.bolivares.lecturaImagen.camposCapturadosTitulo}
-              </p>
-              <p className="text-[11px] text-gym-muted">
-                {messages.bolivares.lecturaImagen.camposCapturadosSubtitulo}
-              </p>
-            </div>
+          <div className="rounded-xl border border-gym-border bg-gym-bg/60 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setMostrarCamposCapturados((prev) => !prev)}
+              aria-expanded={mostrarCamposCapturados}
+              className="w-full flex items-center justify-between gap-2 p-3 text-left hover:bg-gym-surface/60 transition-colors"
+            >
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-gym-text">
+                  {messages.bolivares.lecturaImagen.camposCapturadosTitulo}
+                </p>
+                <p className="text-[11px] text-gym-muted">
+                  {mostrarCamposCapturados
+                    ? messages.bolivares.lecturaImagen.camposCapturadosSubtitulo
+                    : messages.bolivares.lecturaImagen.notaRepararSeleccion}
+                </p>
+              </div>
+              {mostrarCamposCapturados ? (
+                <ChevronDown className="w-4 h-4 text-gym-muted flex-shrink-0" />
+              ) : (
+                <ChevronRight className="w-4 h-4 text-gym-muted flex-shrink-0" />
+              )}
+            </button>
 
-            {filas.length === 0 ? (
-              <p className="p-3 rounded-xl bg-gym-bg border border-gym-border text-xs text-gym-muted text-center">
-                {messages.bolivares.lecturaImagen.sinFilas}
-              </p>
-            ) : (
-              <div className="max-h-64 overflow-y-auto space-y-2 pr-1">
-                {filas.map((fila) => {
-                  const activa = fila.campo !== "";
-                  return (
-                    <div
-                      key={fila.id}
-                      className={`p-2.5 rounded-xl border transition-colors space-y-2 sm:space-y-0 sm:grid sm:grid-cols-12 sm:items-center sm:gap-2 ${
-                        activa
-                          ? "bg-gym-primary/10 border-gym-primary/50"
-                          : "bg-gym-bg border-gym-border"
-                      }`}
-                    >
-                      {/* En móvil: etiqueta del JSON + selector en la fila superior */}
-                      <div className="flex items-center justify-between gap-2 sm:col-span-4">
-                        <span
-                          className="text-xs font-medium text-gym-muted truncate"
-                          title={fila.clave}
+            {mostrarCamposCapturados && (
+              <div className="p-3 pt-0 border-t border-gym-border/60">
+                {filas.length === 0 ? (
+                  <p className="p-3 mt-2 rounded-xl bg-gym-bg border border-gym-border text-xs text-gym-muted text-center">
+                    {messages.bolivares.lecturaImagen.sinFilas}
+                  </p>
+                ) : (
+                  <div className="max-h-64 overflow-y-auto space-y-2 pr-1 mt-2">
+                    {filas.map((fila) => {
+                      const activa = fila.campo !== "";
+                      return (
+                        <div
+                          key={fila.id}
+                          className={`p-2.5 rounded-xl border transition-colors space-y-2 sm:space-y-0 sm:grid sm:grid-cols-12 sm:items-center sm:gap-2 ${
+                            activa
+                              ? "bg-gym-primary/10 border-gym-primary/50"
+                              : "bg-gym-bg border-gym-border"
+                          }`}
                         >
-                          {fila.clave}
-                        </span>
-                        <select
-                          aria-label={fila.clave}
-                          value={fila.campo}
-                          onChange={(e) =>
-                            handleCambiarCampo(
-                              fila.id,
-                              e.target.value as CampoDestinoOcr
-                            )
-                          }
-                          className="sm:hidden px-2.5 py-1.5 rounded-lg bg-gym-surface border border-gym-border text-xs text-gym-text focus:outline-none focus:ring-2 focus:ring-gym-primary"
-                        >
-                          <option value="">
-                            {messages.bolivares.lecturaImagen.selectorNoUsar}
-                          </option>
-                          <option value="bank">
-                            {messages.bolivares.lecturaImagen.selectorBanco}
-                          </option>
-                          <option value="reference_number">
-                            {messages.bolivares.lecturaImagen.selectorReferencia}
-                          </option>
-                          <option value="amount_bs">
-                            {messages.bolivares.lecturaImagen.selectorMonto}
-                          </option>
-                        </select>
-                      </div>
+                          {/* En móvil: etiqueta del JSON + selector en la fila superior */}
+                          <div className="flex items-center justify-between gap-2 sm:col-span-4">
+                            <span
+                              className="text-xs font-medium text-gym-muted truncate"
+                              title={fila.clave}
+                            >
+                              {fila.clave}
+                            </span>
+                            <select
+                              aria-label={fila.clave}
+                              value={fila.campo}
+                              onChange={(e) =>
+                                handleCambiarCampo(
+                                  fila.id,
+                                  e.target.value as CampoDestinoOcr
+                                )
+                              }
+                              className="sm:hidden px-2.5 py-1.5 rounded-lg bg-gym-surface border border-gym-border text-xs text-gym-text focus:outline-none focus:ring-2 focus:ring-gym-primary"
+                            >
+                              <option value="">
+                                {messages.bolivares.lecturaImagen.selectorNoUsar}
+                              </option>
+                              <option value="bank">
+                                {messages.bolivares.lecturaImagen.selectorBanco}
+                              </option>
+                              <option value="reference_number">
+                                {messages.bolivares.lecturaImagen.selectorReferencia}
+                              </option>
+                              <option value="amount_bs">
+                                {messages.bolivares.lecturaImagen.selectorMonto}
+                              </option>
+                              <option value="paid_at">
+                                {messages.bolivares.lecturaImagen.selectorFecha}
+                              </option>
+                              <option value="payment_note">
+                                {messages.bolivares.lecturaImagen.selectorNotas}
+                              </option>
+                            </select>
+                          </div>
 
-                      {/* Valor editable */}
-                      <div className="sm:col-span-5">
-                        <input
-                          type="text"
-                          value={fila.valor}
-                          onChange={(e) =>
-                            handleCambiarValor(fila.id, e.target.value)
-                          }
-                          className="w-full px-2.5 py-1.5 rounded-lg bg-gym-surface border border-gym-border text-xs text-gym-text focus:outline-none focus:ring-2 focus:ring-gym-primary"
-                        />
-                      </div>
+                          {/* Valor editable */}
+                          <div className="sm:col-span-5">
+                            <input
+                              type="text"
+                              value={fila.valor}
+                              onChange={(e) =>
+                                handleCambiarValor(fila.id, e.target.value)
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-gym-surface border border-gym-border text-xs text-gym-text focus:outline-none focus:ring-2 focus:ring-gym-primary"
+                            />
+                          </div>
 
-                      {/* En escritorio: selector a la derecha */}
-                      <div className="hidden sm:block sm:col-span-3">
-                        <select
-                          aria-label={`${fila.clave} desktop`}
-                          value={fila.campo}
-                          onChange={(e) =>
-                            handleCambiarCampo(
-                              fila.id,
-                              e.target.value as CampoDestinoOcr
-                            )
-                          }
-                          className="w-full px-2 py-1.5 rounded-lg bg-gym-surface border border-gym-border text-xs text-gym-text focus:outline-none focus:ring-2 focus:ring-gym-primary"
-                        >
-                          <option value="">
-                            {messages.bolivares.lecturaImagen.selectorNoUsar}
-                          </option>
-                          <option value="bank">
-                            {messages.bolivares.lecturaImagen.selectorBanco}
-                          </option>
-                          <option value="reference_number">
-                            {messages.bolivares.lecturaImagen.selectorReferencia}
-                          </option>
-                          <option value="amount_bs">
-                            {messages.bolivares.lecturaImagen.selectorMonto}
-                          </option>
-                        </select>
-                      </div>
-                    </div>
-                  );
-                })}
+                          {/* En escritorio: selector a la derecha */}
+                          <div className="hidden sm:block sm:col-span-3">
+                            <select
+                              aria-label={`${fila.clave} desktop`}
+                              value={fila.campo}
+                              onChange={(e) =>
+                                handleCambiarCampo(
+                                  fila.id,
+                                  e.target.value as CampoDestinoOcr
+                                )
+                              }
+                              className="w-full px-2 py-1.5 rounded-lg bg-gym-surface border border-gym-border text-xs text-gym-text focus:outline-none focus:ring-2 focus:ring-gym-primary"
+                            >
+                              <option value="">
+                                {messages.bolivares.lecturaImagen.selectorNoUsar}
+                              </option>
+                              <option value="bank">
+                                {messages.bolivares.lecturaImagen.selectorBanco}
+                              </option>
+                              <option value="reference_number">
+                                {messages.bolivares.lecturaImagen.selectorReferencia}
+                              </option>
+                              <option value="amount_bs">
+                                {messages.bolivares.lecturaImagen.selectorMonto}
+                              </option>
+                              <option value="paid_at">
+                                {messages.bolivares.lecturaImagen.selectorFecha}
+                              </option>
+                              <option value="payment_note">
+                                {messages.bolivares.lecturaImagen.selectorNotas}
+                              </option>
+                            </select>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </div>

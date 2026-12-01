@@ -2308,6 +2308,8 @@ function MisPagosContent() {
             amount_bs: datos.amount_bs > 0 ? String(datos.amount_bs) : prev.amount_bs,
             bank: datos.bank || prev.bank,
             reference_number: (datos.reference_number || prev.reference_number).replace(/\D/g, ""),
+            fecha_pago: datos.paid_at || prev.fecha_pago,
+            notas: datos.payment_note || prev.notas,
           }));
         }}
       />

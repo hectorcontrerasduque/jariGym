@@ -89,6 +89,60 @@ export const ALIAS_BANCOS: BancoAlias[] = [
   },
 ];
 
+/**
+ * Códigos SUDEBAN de 4 dígitos → nombre canónico.
+ * Los comprobantes de Pago Móvil muestran el banco emisor como código
+ * ("Origen: 0102****6152"), sin nombre: 0102 es Banco de Venezuela.
+ */
+const CODIGOS_SUDEBAN: Array<{ codigo: string; nombre: string }> = [
+  { codigo: "0102", nombre: "Banco de Venezuela" },
+  { codigo: "0104", nombre: "BBVA Provincial" },
+  { codigo: "0105", nombre: "Mercantil" },
+  { codigo: "0108", nombre: "Banco Nacional de Crédito" },
+  { codigo: "0114", nombre: "Bancaribe" },
+  { codigo: "0115", nombre: "Banco Exterior" },
+  { codigo: "0128", nombre: "Banco Caroní" },
+  { codigo: "0134", nombre: "Banco del Tesoro" },
+  { codigo: "0137", nombre: "Banco Sofitasa" },
+  { codigo: "0138", nombre: "Banco Plaza" },
+  { codigo: "0146", nombre: "Banco de la Fuerza Armada Nacional Bolivariana" },
+  { codigo: "0151", nombre: "Banco Fondo Común" },
+  { codigo: "0156", nombre: "100% Banco" },
+  { codigo: "0157", nombre: "Banco Activo" },
+  { codigo: "0163", nombre: "Instituto Municipal de Crédito Popular" },
+  { codigo: "0166", nombre: "Banco Agrícola de Venezuela" },
+  { codigo: "0168", nombre: "Banplus" },
+  { codigo: "0169", nombre: "Bangente" },
+  { codigo: "0171", nombre: "R4" },
+  { codigo: "0172", nombre: "Delsur" },
+  { codigo: "0174", nombre: "Banco Internacional de Desarrollo" },
+  { codigo: "0177", nombre: "Bancamiga" },
+  { codigo: "0178", nombre: "Banco Digital de los Trabajadores" },
+  { codigo: "0190", nombre: "N58 Banco Digital" },
+  { codigo: "0191", nombre: "Venezolano de Crédito" },
+];
+
+/** Nombre canónico de un código SUDEBAN ("0102"), o null si no se conoce. */
+export function bancoPorCodigo(codigo: string): string | null {
+  const limpio = codigo.trim();
+  const encontrado = CODIGOS_SUDEBAN.find((c) => c.codigo === limpio);
+  return encontrado?.nombre ?? null;
+}
+
+/**
+ * Primer banco conocido citado por su código SUDEBAN en un texto
+ * ("Origen: 0102****6152" → Banco de Venezuela). Vacío si no hay ninguno.
+ */
+export function bancoPorCodigoEnTexto(texto: string): string {
+  const codigos = texto.match(/\b\d{4}\b/g);
+  if (!codigos) return "";
+  for (const codigo of codigos) {
+    const nombre = bancoPorCodigo(codigo);
+    if (nombre) return nombre;
+  }
+  return "";
+}
+
 /** Normaliza para comparar: minúsculas, sin acentos, espacios simples. */
 export function normalizarBanco(texto: string): string {
   return texto

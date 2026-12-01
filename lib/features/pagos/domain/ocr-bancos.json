@@ -3,9 +3,11 @@
     {
       "banco": "Banco de Venezuela",
       "campos": {
-        "bank": ["banco emisor", "banco origen", "emisor"],
+        "bank": ["banco emisor", "banco origen", "emisor", "origen"],
         "reference_number": ["nro. de operacion", "nro de operacion", "numero de la operacion", "operacion", "referencia"],
-        "amount_bs": ["monto", "monto total", "importe"]
+        "amount_bs": ["monto bs", "monto", "monto total", "importe"],
+        "paid_at": ["fecha", "fecha de pago", "fecha y hora"],
+        "payment_note": ["concepto", "motivo", "descripcion", "nota", "comentario"]
       }
     },
     {
@@ -13,7 +15,9 @@
       "campos": {
         "bank": ["banco emisor", "banco origen", "banco"],
         "reference_number": ["referencia", "nro. de referencia", "numero de referencia", "operacion"],
-        "amount_bs": ["monto", "monto bs", "importe"]
+        "amount_bs": ["monto", "monto bs", "importe"],
+        "paid_at": ["fecha", "fecha de pago", "fecha y hora"],
+        "payment_note": ["concepto", "motivo", "descripcion", "nota", "comentario"]
       }
     },
     {
@@ -21,7 +25,9 @@
       "campos": {
         "bank": ["banco emisor", "banco origen", "banco"],
         "reference_number": ["referencia", "nro. de referencia", "numero de referencia", "recibo", "operacion"],
-        "amount_bs": ["monto", "monto total", "importe"]
+        "amount_bs": ["monto", "monto bs", "monto total", "importe"],
+        "paid_at": ["fecha", "fecha de pago", "fecha y hora"],
+        "payment_note": ["concepto", "motivo", "descripcion", "nota", "comentario"]
       }
     },
     {
@@ -29,7 +35,9 @@
       "campos": {
         "bank": ["banco emisor", "banco origen", "banco"],
         "reference_number": ["operacion", "nro. de operacion", "referencia"],
-        "amount_bs": ["importe", "monto", "monto total"]
+        "amount_bs": ["importe", "monto", "monto bs", "monto total"],
+        "paid_at": ["fecha", "fecha de pago", "fecha y hora"],
+        "payment_note": ["concepto", "motivo", "descripcion", "nota", "comentario"]
       }
     }
   ]

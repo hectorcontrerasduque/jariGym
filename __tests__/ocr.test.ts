@@ -3,14 +3,19 @@ import {
   analizarTextoComprobante,
   aprenderPatronDeFilas,
   extraerDatos,
+  extraerFecha,
   extraerFilasJson,
   extraerMonto,
   extraerBanco,
+  extraerNota,
   extraerReferencia,
   obtenerCatalogoPatronesBase,
+  parseBancoDeValor,
+  parseFechaDeValor,
   parseNumero,
   resolverDatosDesdeFilas,
 } from "@/lib/features/pagos/ocr";
+import { bancoPorCodigo, bancoPorCodigoEnTexto } from "@/lib/features/pagos/domain/bancos";
 
 describe("ocr — parseNumero (separadores latinos/anglos)", () => {
   it("acepta formato latino (punto miles, coma decimal)", () => {
@@ -142,6 +147,8 @@ describe("ocr — extraerDatos (integración)", () => {
     expect(datos.amount_bs).toBe(1_500_000);
     expect(datos.bank).toBe("Mercantil");
     expect(datos.reference_number).toBe("00112233");
+    expect(datos.paid_at).toBe("");
+    expect(datos.payment_note).toBe("");
   });
 
   it("no lanza con texto vacío", () => {
@@ -149,6 +156,8 @@ describe("ocr — extraerDatos (integración)", () => {
     expect(datos.amount_bs).toBe(0);
     expect(datos.bank).toBe("");
     expect(datos.reference_number).toBe("");
+    expect(datos.paid_at).toBe("");
+    expect(datos.payment_note).toBe("");
   });
 
   it("parsea un comprobante de pago móvil BDV (destino ≠ emisor)", () => {
@@ -166,6 +175,7 @@ describe("ocr — extraerDatos (integración)", () => {
     expect(datos.amount_bs).toBe(1_500_000);
     expect(datos.bank).toBe("Banco de Venezuela");
     expect(datos.reference_number).toBe("0012345678");
+    expect(datos.paid_at).toBe("2026-03-15");
   });
 });
 
@@ -189,6 +199,8 @@ describe("ocr — JSON de filas y aprendizaje por banco", () => {
       amount_bs: 1_500_000,
       bank: "Banco de Venezuela",
       reference_number: "0012345678",
+      paid_at: "",
+      payment_note: "",
     });
   });
 
@@ -231,6 +243,8 @@ describe("ocr — JSON de filas y aprendizaje por banco", () => {
       bank: "Bancamiga",
       reference_number: "77441122",
       amount_bs: 3400,
+      paid_at: "",
+      payment_note: "",
     });
 
     // Aprende el patrón para Bancamiga
@@ -258,6 +272,148 @@ describe("ocr — JSON de filas y aprendizaje por banco", () => {
       bank: "Bancamiga",
       reference_number: "88990011",
       amount_bs: 5120.75,
+      paid_at: "",
+      payment_note: "",
     });
+  });
+
+  it("detecta el monto suelto con Bs sin etiqueta en un Pago Móvil del Banco de Venezuela", () => {
+    const reciboBdvSinEtiquetaMonto = `
+      PagomóvilBDV
+      Comprobante de operación
+      1.000,00 Bs
+      Fecha: 15/03/2026
+      Operación: 0034567890
+      Origen: 0102****1234 Banco de Venezuela
+      Destino: 04141234567 - 0134 Mercantil
+    `;
+    const analisis = analizarTextoComprobante(reciboBdvSinEtiquetaMonto);
+    const filaMonto = analisis.filas.find((f) => f.campo === "amount_bs");
+    expect(filaMonto?.clave).toBe("Monto Bs");
+    expect(filaMonto?.valor).toBe("1.000,00 Bs");
+    expect(analisis.datos).toEqual({
+      amount_bs: 1000,
+      bank: "Banco de Venezuela",
+      reference_number: "0034567890",
+      paid_at: "2026-03-15",
+      payment_note: "",
+    });
+  });
+
+  it("tolera espacios internos del OCR en montos con Bs y montos menores a 100 Bs", () => {
+    const reciboEspaciado = `
+      Banco de Venezuela
+      1. 000, 00 Bs.
+      Operación: 0011223344
+    `;
+    expect(analizarTextoComprobante(reciboEspaciado).datos.amount_bs).toBe(1000);
+
+    const reciboMontoPequeno = `
+      Banco de Venezuela
+      45,50 Bs
+      Operación: 0011223344
+    `;
+    expect(analizarTextoComprobante(reciboMontoPequeno).datos.amount_bs).toBe(45.5);
+  });
+});
+
+describe("ocr — banco por código SUDEBAN", () => {
+  it("resuelve códigos de 4 dígitos a nombre canónico", () => {
+    expect(bancoPorCodigo("0102")).toBe("Banco de Venezuela");
+    expect(bancoPorCodigo("0105")).toBe("Mercantil");
+    expect(bancoPorCodigo("9999")).toBeNull();
+  });
+
+  it("encuentra el código SUDEBAN en un número enmascarado", () => {
+    expect(bancoPorCodigoEnTexto("Origen: 0102****6152")).toBe("Banco de Venezuela");
+    expect(bancoPorCodigoEnTexto("007916968163")).toBe("");
+  });
+
+  it("usa el código del emisor cuando la línea no tiene nombre de banco", () => {
+    expect(extraerBanco("Origen: 0102****6152")).toBe("Banco de Venezuela");
+  });
+
+  it("prefiere el nombre explícito sobre el código en una celda", () => {
+    expect(parseBancoDeValor("0105 - BANCO MERCANTIL")).toBe("Mercantil");
+    expect(parseBancoDeValor("0102****6152")).toBe("Banco de Venezuela");
+  });
+});
+
+describe("ocr — fecha de pago", () => {
+  it("parsea fechas DMY, ISO y año de 2 dígitos", () => {
+    expect(parseFechaDeValor("05/11/2026")).toBe("2026-11-05");
+    expect(parseFechaDeValor("05-11-2026")).toBe("2026-11-05");
+    expect(parseFechaDeValor("2026-11-05")).toBe("2026-11-05");
+    expect(parseFechaDeValor("05/11/26")).toBe("2026-11-05");
+    expect(parseFechaDeValor("operación 007916968163")).toBe("");
+    expect(parseFechaDeValor("31/02/2026")).toBe("");
+  });
+
+  it("toma la fecha desde la etiqueta y descarta vencimientos", () => {
+    expect(extraerFecha("Fecha: 05/11/2026")).toBe("2026-11-05");
+    expect(extraerFecha("Expira: 01/01/2027")).toBe("");
+    expect(extraerFecha("sin fechas")).toBe("");
+  });
+});
+
+describe("ocr — nota/concepto", () => {
+  it("extrae el concepto del pago", () => {
+    expect(extraerNota("Concepto: alonso")).toBe("alonso");
+    expect(extraerNota("Nota\npago mensual")).toBe("pago mensual");
+    expect(extraerNota("comprobante de pago")).toBe("");
+  });
+});
+
+describe("ocr — monto suelto sin etiqueta", () => {
+  it("lee una línea que solo tiene el número con formato de monto", () => {
+    expect(extraerMonto("1.000,00")).toBe(1000);
+    expect(extraerMonto("1.000,00 Bs")).toBe(1000);
+    expect(extraerMonto("1000,00")).toBe(1000);
+  });
+
+  it("no confunde un número de operación o destino suelto con el monto", () => {
+    expect(extraerMonto("007916968163")).toBe(0);
+    expect(extraerMonto("04242805326")).toBe(0);
+  });
+});
+
+describe("ocr — comprobante real BDV (modo oscuro)", () => {
+  // Texto real del comprobante 5161482291367316724.jpg (Pago Móvil BDV, píldora gris
+  // con texto blanco sobre fondo oscuro: el monto no se lee sin rescate OCR).
+  const reciboReal = `
+    PagomóvilBDV Personas
+    1.000,00 Bs
+    Fecha:        05/11/2026
+    Operación:    007916968163
+    Identificación: 21467578
+    Origen:       0102****6152
+    Destino:      04242805326
+    Banco:        0105 - BANCO MERCANTIL
+    Concepto:     alonso
+  `;
+
+  it("extrae los 5 campos: emisor por código, no el banco destino", () => {
+    const analisis = analizarTextoComprobante(reciboReal);
+    expect(analisis.datos).toEqual({
+      amount_bs: 1000,
+      bank: "Banco de Venezuela",
+      reference_number: "007916968163",
+      paid_at: "2026-11-05",
+      payment_note: "alonso",
+    });
+  });
+
+  it("asigna cada fila al campo correcto (sin colar el banco destino)", () => {
+    const analisis = analizarTextoComprobante(reciboReal);
+    expect(analisis.filas.find((f) => f.campo === "bank")?.claveNormalizada).toBe("origen");
+    expect(analisis.filas.find((f) => f.campo === "amount_bs")?.clave).toBe("Monto Bs");
+    expect(analisis.filas.find((f) => f.campo === "reference_number")?.valor).toBe(
+      "007916968163"
+    );
+    expect(analisis.filas.find((f) => f.campo === "paid_at")?.valor).toBe("05/11/2026");
+    expect(analisis.filas.find((f) => f.campo === "payment_note")?.valor).toBe("alonso");
+    // La fila "Banco: 0105 - BANCO MERCANTIL" (destino) NO debe quedar como banco.
+    const filasBanco = analisis.filas.filter((f) => f.campo === "bank");
+    expect(filasBanco).toHaveLength(1);
   });
 });

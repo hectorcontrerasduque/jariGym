@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  agregarLineasRescate,
   analizarTextoComprobante,
   aprenderPatronDeFilas,
   extraerDatos,
@@ -114,6 +115,22 @@ describe("ocr — extraerBanco", () => {
   it("sin etiqueta de emisor usa el primer banco del texto", () => {
     expect(extraerBanco("Banco de Venezuela\nBanco destino: Mercantil")).toBe("Banco de Venezuela");
   });
+
+  it("ignora el banco destino cuando la etiqueta y el valor están apilados", () => {
+    const recibo = `
+      TPAGO
+      MERCANTIL
+      Banco destino:
+      0102 - Banco De Venezuela S.a.c.a. Banco Universal
+      Monto (Bs.):
+      1.000,00
+    `;
+    expect(extraerBanco(recibo)).toBe("Mercantil");
+  });
+
+  it("no toma el banco genérico de destino en un recibo Bancamiga", () => {
+    expect(extraerBanco("BANCAMIGA\nBANCO:\nMERCANTIL")).toBe("Bancamiga");
+  });
 });
 
 describe("ocr — extraerReferencia", () => {
@@ -132,6 +149,15 @@ describe("ocr — extraerReferencia", () => {
     expect(extraerReferencia("Nro de operacion 0012345678")).toBe("0012345678");
     expect(extraerReferencia("N° de operación: 0012345678")).toBe("0012345678");
     expect(extraerReferencia("Número de la operación: 0012345678")).toBe("0012345678");
+  });
+
+  it("lee la referencia cuando la etiqueta está arriba y el valor abajo", () => {
+    expect(extraerReferencia("Nro. de referencia:\n630932395023")).toBe("630932395023");
+    expect(extraerReferencia("NUMERO DE REFERENCIA:\n065056329555")).toBe("065056329555");
+  });
+
+  it("no adivina la referencia si debajo de la etiqueta viene otra fila", () => {
+    expect(extraerReferencia("Referencia:\nCuenta origen\n630932395023")).toBe("");
   });
 });
 
@@ -354,6 +380,11 @@ describe("ocr — fecha de pago", () => {
     expect(extraerFecha("Expira: 01/01/2027")).toBe("");
     expect(extraerFecha("sin fechas")).toBe("");
   });
+
+  it("lee la fecha de campos apilados con hora sin guardar la hora", () => {
+    expect(extraerFecha("Fecha y hora del envío:\n05/11/2026 a las 6:48:20 AM")).toBe("2026-11-05");
+    expect(extraerFecha("FECHA:\n05/11/26 06:50 am")).toBe("2026-11-05");
+  });
 });
 
 describe("ocr — nota/concepto", () => {
@@ -415,5 +446,99 @@ describe("ocr — comprobante real BDV (modo oscuro)", () => {
     // La fila "Banco: 0105 - BANCO MERCANTIL" (destino) NO debe quedar como banco.
     const filasBanco = analisis.filas.filter((f) => f.campo === "bank");
     expect(filasBanco).toHaveLength(1);
+  });
+});
+
+describe("ocr — comprobantes apilados (Mercantil Tpago y Bancamiga)", () => {
+  const reciboMercantil = `
+    TPAGO
+    MERCANTIL
+    Comprobante de pago
+    Monto (Bs.):
+    1.000,00
+    Nro. de referencia:
+    630932395023
+    Fecha y hora del envío:
+    05/11/2026 a las 6:48:20 AM
+    Cuenta origen:
+    Cta. Corriente *5643
+    Beneficiario:
+    0424-2805326
+    Documento de identidad:
+    V-21.467.578
+    Banco destino:
+    0102 - Banco De Venezuela S.a.c.a. Banco Universal
+    Concepto:
+    Sophia
+  `;
+
+  const reciboBancamiga = `
+    BANCAMIGA
+    Comprobante de pago móvil
+    NUMERO DE REFERENCIA:
+    065056329555
+    MONTO DE LA OPERACIÓN:
+    Bs. 1.000,00
+    CI /RIF BENEFICIARIO:
+    V-21467578
+    TELF BENEFICIARIO:
+    04242805326
+    BANCO:
+    MERCANTIL
+    FECHA:
+    05/11/26 06:50 am
+    CONCEPTO:
+    Anthuan Medina
+  `;
+
+  it("Mercantil Tpago: etiqueta arriba, valor abajo; emisor no es el banco destino", () => {
+    expect(extraerDatos(reciboMercantil)).toEqual({
+      amount_bs: 1000,
+      bank: "Mercantil",
+      reference_number: "630932395023",
+      paid_at: "2026-11-05",
+      payment_note: "Sophia",
+    });
+
+    const analisis = analizarTextoComprobante(reciboMercantil);
+    expect(analisis.datos).toEqual(extraerDatos(reciboMercantil));
+    expect(analisis.filas.find((f) => f.campo === "bank")?.valor).toBe("TPAGO");
+    expect(analisis.filas.find((f) => f.campo === "amount_bs")?.claveNormalizada).toBe("monto (bs.)");
+    expect(analisis.filas.find((f) => f.campo === "paid_at")?.claveNormalizada).toBe(
+      "fecha y hora del envio"
+    );
+  });
+
+  it("Bancamiga: BANCO: MERCANTIL es destino, la fecha con hora se guarda solo como fecha", () => {
+    expect(extraerDatos(reciboBancamiga)).toEqual({
+      amount_bs: 1000,
+      bank: "Bancamiga",
+      reference_number: "065056329555",
+      paid_at: "2026-11-05",
+      payment_note: "Anthuan Medina",
+    });
+
+    const analisis = analizarTextoComprobante(reciboBancamiga);
+    expect(analisis.datos).toEqual(extraerDatos(reciboBancamiga));
+    expect(analisis.filas.find((f) => f.campo === "bank")?.valor).toBe("BANCAMIGA");
+    expect(analisis.filas.find((f) => f.campo === "amount_bs")?.claveNormalizada).toBe(
+      "monto de la operacion"
+    );
+    expect(analisis.filas.filter((f) => f.campo === "bank")).toHaveLength(1);
+  });
+});
+
+describe("ocr — rescate de campos apilados en modo oscuro", () => {
+  it("agrega al texto líneas de fecha, referencia y concepto además del monto", () => {
+    const base = "BANCO MERCANTIL\nMonto: 1.000,00";
+    const extra = "Fecha:\n05/11/2026\nNro. de referencia:\n630932395023\nConcepto:\nSophia\n1.000,00";
+    const unido = agregarLineasRescate(base, extra);
+
+    expect(unido).toContain("05/11/2026");
+    expect(unido).toContain("630932395023");
+    expect(unido).toContain("Sophia");
+    expect(extraerDatos(unido).paid_at).toBe("2026-11-05");
+    expect(extraerDatos(unido).reference_number).toBe("630932395023");
+    expect(extraerDatos(unido).payment_note).toBe("Sophia");
   });
 });

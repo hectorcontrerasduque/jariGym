@@ -17,7 +17,7 @@
  * Si la pasada por defecto no encuentra el monto (típico en modo oscuro: texto
  * blanco sobre píldora gris), se rescatan dos pasadas de preprocesado:
  * "otsu-medio" (fondos oscuros) y "mediana-celdas" (píldoras con texto claro
- * sobre fondo claro). Solo se agregan al texto las líneas con monto.
+ * sobre fondo claro). Solo se agregan líneas de monto, fecha, referencia o nota.
  */
 
 import { bancosEnTexto, bancoPorCodigoEnTexto, canonicalizarBanco } from "./domain/bancos";
@@ -106,9 +106,40 @@ function buscarBancoEn(texto: string): string {
   return bancosEnTexto(texto)[0]?.nombre ?? "";
 }
 
-/** Primer banco conocido según su posición en el texto. */
-function primerBancoEnTexto(texto: string): string {
-  return bancosEnTexto(texto)[0]?.nombre ?? "";
+/** Primer banco emisor conocido, ignorando destino/beneficiario y el "BANCO:" genérico. */
+function primerBancoEmisorEnTexto(texto: string): string {
+  const lineas = texto
+    .split("\n")
+    .map((l) => l.replace(/\s+/g, " ").trim())
+    .filter((l) => l !== "");
+  const principales: string[] = [];
+  const genericas: string[] = [];
+
+  for (let i = 0; i < lineas.length; i += 1) {
+    const linea = lineas.at(i) ?? "";
+    if (ETIQUETA_DESTINO.test(linea)) {
+      // La etiqueta puede traer el valor en la misma línea o en la siguiente.
+      if (!linea.includes(":") && i + 1 < lineas.length) i += 1;
+      continue;
+    }
+    if (ETIQUETA_BANCO_GENERICA.test(linea)) {
+      genericas.push(linea);
+      const valor = linea.slice(linea.indexOf(":") + 1).trim();
+      if (!valor && i + 1 < lineas.length) {
+        genericas.push(lineas.at(i + 1) ?? "");
+        i += 1;
+      }
+      continue;
+    }
+    principales.push(linea);
+  }
+
+  const porNombre = bancosEnTexto(principales.join("\n"))[0]?.nombre ?? "";
+  if (porNombre) return porNombre;
+  const porCodigo = bancoPorCodigoEnTexto(principales.join("\n"));
+  if (porCodigo) return porCodigo;
+  const porNombreGenerico = bancosEnTexto(genericas.join("\n"))[0]?.nombre ?? "";
+  return porNombreGenerico || bancoPorCodigoEnTexto(genericas.join("\n"));
 }
 
 /** Líneas con etiquetas que NO contienen un monto (operación, referencia, etc.). */
@@ -124,13 +155,35 @@ const ETIQUETA_MONTO_NUM = /monto\s*(?:total)?\s*:?\s*(\d[\d.,]*)/i;
 /** Etiquetas del banco desde el que paga el miembro (el emisor). */
 const ETIQUETA_EMISOR = /emisor|origen/i;
 
+/** Etiquetas de banco destino/beneficiario: NO son el banco que paga. */
+const ETIQUETA_DESTINO = /destino|beneficiario|receptor|a favor|abono/i;
+
+/** "BANCO:" sin calificador suele ser el destino en los recibos de pago móvil. */
+const ETIQUETA_BANCO_GENERICA = /^banco\s*:/i;
+
+/** Etiquetas de fecha (el valor puede venir en la línea siguiente). */
+const ETIQUETA_FECHA = /fecha/i;
+
+/** Fechas de vencimiento/expiración: NO son la fecha de pago. */
+const FECHA_DESCARTAR = /expira|vencimiento|caducidad|vigencia/i;
+
+/** Etiquetas de la nota/concepto del pago. */
+const ETIQUETA_NOTA = /concepto|motivo|descripci[oó]n|nota|comentario/i;
+
 /** Etiquetas que preceden a la referencia/operación en recibos. */
 const ETIQUETAS_OPERACION =
-  /(?:operaci[oó]n|secuencia|confirmaci[oó]n|receipt|operation)[\s:#]*([A-Z0-9][A-Z0-9-]{3,})/i;
+  /(?:operaci[oó]n|secuencia|confirmaci[oó]n|receipt|operation)[ \t:#]*([A-Z0-9][A-Z0-9-]{3,})/i;
 
 const ETIQUETAS_REFERENCIA =
-  /(?:referencia|transacci[oó]n)[\s:#]*([A-Z0-9][A-Z0-9-]{3,})/i;
+  /(?:referencia|transacci[oó]n)[ \t:#]*([A-Z0-9][A-Z0-9-]{3,})/i;
 
+/** Igual que las anteriores, pero para comparar una etiqueta sin valor. */
+const ETIQUETA_REFERENCIA_SOLA =
+  /referencia|operaci[oó]n|secuencia|confirmaci[oó]n|receipt|operation|transacci[oó]n/i;
+
+/** Código de referencia suelto (la línea siguiente a la etiqueta). */
+const CODIGO_REFERENCIA = /^[A-Z0-9][A-Z0-9-]{3,}$/i;
+const CODIGO_REFERENCIA_INICIO = /^([A-Z0-9][A-Z0-9-]{3,})/i;
 
 // NOTA: los regex de arriba son lineales (sin anidamiento ni cuantificadores
 // ambiguos) — detect-unsafe-regex los acepta.
@@ -339,11 +392,12 @@ function binarizarMedianaCeldas(lum: Float32Array, w: number, h: number): Uint8A
 /* eslint-enable security/detect-object-injection */
 
 /**
- * Une SOLO las líneas con monto de una pasada de rescate (sin duplicar las ya
- * leídas): se añaden al final para que las líneas correctas de la pasada por
- * defecto ganen en el "primer match" de los extractores.
+ * Une SOLO las líneas útiles de una pasada de rescate (sin duplicar las ya
+ * leídas): monto, fecha, referencia y nota/concepto. Se añaden al final para
+ * que las líneas correctas de la pasada por defecto ganen en el "primer match"
+ * de los extractores.
  */
-function agregarLineasMonto(base: string, extra: string): string {
+export function agregarLineasRescate(base: string, extra: string): string {
   if (!extra.trim()) return base;
   const existentes = new Set(
     base
@@ -351,11 +405,59 @@ function agregarLineasMonto(base: string, extra: string): string {
       .map((l) => l.replace(/\s+/g, " ").trim().toLowerCase())
       .filter(Boolean)
   );
-  const nuevas = extra
+  const lineasExtra = extra
     .split("\n")
     .map((l) => l.replace(/\s+/g, " ").trim())
-    .filter((l) => l && !existentes.has(l.toLowerCase()) && extraerMonto(l) > 0);
+    .filter((l) => l !== "");
+  const nuevas: string[] = [];
+
+  for (let i = 0; i < lineasExtra.length; i += 1) {
+    const linea = lineasExtra.at(i) ?? "";
+    const anterior = lineasExtra.at(i - 1) ?? "";
+    const valorTrasEtiqueta =
+      esEtiquetaRescate(anterior) &&
+      !linea.includes(":") &&
+      !esEtiquetaRescate(linea) &&
+      /[A-Za-z0-9]/.test(linea);
+    if (
+      !existentes.has(linea.toLowerCase()) &&
+      (esLineaUtilRescate(linea) || valorTrasEtiqueta)
+    ) {
+      nuevas.push(linea);
+    }
+  }
+
   return nuevas.length > 0 ? `${base}\n${nuevas.join("\n")}` : base;
+}
+
+/** ¿La línea es una etiqueta de campo que queremos rescatar? */
+function esEtiquetaRescate(linea: string): boolean {
+  return (
+    ETIQUETA_FECHA.test(linea) ||
+    ETIQUETA_REFERENCIA_SOLA.test(linea) ||
+    ETIQUETA_NOTA.test(linea) ||
+    LINEA_MONTO.test(linea)
+  );
+}
+
+/** ¿La línea contiene un valor/rescate útil (o la etiqueta de uno)? */
+function esLineaUtilRescate(linea: string): boolean {
+  if (esEtiquetaRescate(linea)) return true;
+  return (
+    extraerMonto(linea) > 0 ||
+    Boolean(parseFechaDeValor(linea)) ||
+    CODIGO_REFERENCIA.test(linea.trim())
+  );
+}
+
+/** ¿Falta alguno de los campos clave aunque su etiqueta aparezca en el texto? */
+function necesitaRescate(texto: string): boolean {
+  return (
+    extraerMonto(texto) === 0 ||
+    (!extraerFecha(texto) && ETIQUETA_FECHA.test(texto)) ||
+    (!extraerReferencia(texto) && ETIQUETA_REFERENCIA_SOLA.test(texto)) ||
+    (!extraerNota(texto) && ETIQUETA_NOTA.test(texto))
+  );
 }
 
 /** OCR puro: devuelve el texto completo de la imagen. */
@@ -367,20 +469,20 @@ async function reconocerTexto(file: File): Promise<string> {
     const { data } = await worker.recognize(file);
     let texto = data.text || "";
 
-    // Si la pasada por defecto no ve el monto (típico en modo oscuro: texto
-    // blanco sobre píldora gris), se rescatan pasadas con preprocesado. Solo
-    // se añaden líneas con monto para no contaminar el resto de campos.
-    if (extraerMonto(texto) === 0) {
+    // Si la pasada por defecto no lee un campo clave (típico en modo oscuro:
+    // texto blanco sobre píldora gris), se rescatan pasadas con preprocesado.
+    // Solo se añaden líneas de monto/fecha/referencia/nota para no contaminar.
+    if (necesitaRescate(texto)) {
       await worker.setParameters({ user_defined_dpi: "300" });
 
       const imgOtsu = await preprocesarImagenOcr(file, "otsu-medio");
       const { data: dataOtsu } = await worker.recognize(imgOtsu);
-      texto = agregarLineasMonto(texto, dataOtsu.text || "");
+      texto = agregarLineasRescate(texto, dataOtsu.text || "");
 
-      if (extraerMonto(texto) === 0) {
+      if (necesitaRescate(texto)) {
         const imgMediana = await preprocesarImagenOcr(file, "mediana-celdas");
         const { data: dataMediana } = await worker.recognize(imgMediana);
-        texto = agregarLineasMonto(texto, dataMediana.text || "");
+        texto = agregarLineasRescate(texto, dataMediana.text || "");
       }
     }
 
@@ -404,9 +506,6 @@ export function extraerDatos(texto: string): DatosComprobante {
     payment_note: extraerNota(limpio),
   };
 }
-
-/** Fechas de vencimiento/expiración: NO son la fecha de pago. */
-const FECHA_DESCARTAR = /expira|vencimiento|caducidad|vigencia/i;
 
 /** Detecta una fecha en un valor libre y la devuelve en ISO (YYYY-MM-DD). */
 export function parseFechaDeValor(valor: string): string {
@@ -447,16 +546,22 @@ export function extraerFecha(texto: string): string {
     .split("\n")
     .map((l) => l.replace(/\s+/g, " ").trim())
     .filter((l) => l !== "");
-  for (const linea of lineas) {
-    if (!/fecha/i.test(linea) || FECHA_DESCARTAR.test(linea)) continue;
+  for (let i = 0; i < lineas.length; i += 1) {
+    const linea = lineas.at(i) ?? "";
+    if (!ETIQUETA_FECHA.test(linea) || FECHA_DESCARTAR.test(linea)) continue;
     const iso = parseFechaDeValor(linea);
     if (iso) return iso;
+
+    // Campos apilados: "Fecha y hora del envío:" en una línea y el valor en la
+    // siguiente. Solo se guarda la fecha (ISO), nunca la hora.
+    const siguiente = lineas.at(i + 1) ?? "";
+    const isoSiguiente = parseFechaDeValor(siguiente);
+    if (isoSiguiente && !FECHA_DESCARTAR.test(siguiente) && !ETIQUETA_FECHA.test(siguiente)) {
+      return isoSiguiente;
+    }
   }
   return "";
 }
-
-/** Etiquetas de la nota/concepto del pago. */
-const ETIQUETA_NOTA = /concepto|motivo|descripci[oó]n|nota|comentario/i;
 
 /** Nota/concepto del pago ("Concepto: alonso" → "alonso"). */
 export function extraerNota(texto: string): string {
@@ -547,9 +652,11 @@ function esLineaMontoSuelto(linea: string): boolean {
 function mayorConMoneda(texto: string): number {
   if (!texto) return 0;
   const compactado = compactarNumerosConEspacios(texto);
+  // `[ \t]*` (no `\s*`) evita que un número de la línea anterior se case con
+  // el "Bs" de la línea del monto en recibos apilados.
   const patrones = [
-    /(\d[\d.,]*)\s*(?:bs|b5|8s)\b\.?/gi,
-    /\b(?:bs|b5)\.?\s*(\d[\d.,]*)/gi,
+    /(\d[\d.,]*)[ \t]*(?:bs|b5|8s)\b\.?/gi,
+    /\b(?:bs|b5)\.?[ \t]*(\d[\d.,]*)/gi,
   ];
   let mejor = 0;
   for (const patron of patrones) {
@@ -610,7 +717,8 @@ function esMiles(texto: string, sep: string): boolean {
  * miembro paga DESDE su banco (emisor), así que se prioriza el banco emisor
  * (etiqueta "banco emisor/origen"; sigla BDV → Banco de Venezuela, código
  * SUDEBAN 0102 → Banco de Venezuela). Si no hay etiqueta de emisor, se usa el
- * primer banco conocido del texto.
+ * primer banco conocido ignorando destino/beneficiario (incluso apilados) y el
+ * "BANCO:" genérico, que en estos recibos suele ser el destino.
  */
 export function extraerBanco(texto: string): string {
   // Etiqueta de emisor/origen: el banco puede estar en la misma línea (nombre
@@ -633,15 +741,36 @@ export function extraerBanco(texto: string): string {
   }
 
   // Fallback: el primer banco que aparece en el recibo (suele ser el emisor).
-  return primerBancoEnTexto(texto);
+  return primerBancoEmisorEnTexto(texto);
+}
+
+/** ¿El valor parece una referencia/operación (no una fecha ni un monto)? */
+function esCodigoReferencia(valor: string): boolean {
+  const limpio = valor.trim();
+  return CODIGO_REFERENCIA.test(limpio) && /\d/.test(limpio);
 }
 
 /** Referencia: número de operación (o referencia/transacción) del recibo. */
 export function extraerReferencia(texto: string): string {
-  for (const patron of [ETIQUETAS_OPERACION, ETIQUETAS_REFERENCIA]) {
-    const m = texto.match(patron);
-    const codigo = (m?.[1] ?? "").trim();
-    if (/\d/.test(codigo)) return codigo;
+  const lineas = texto
+    .split("\n")
+    .map((l) => l.replace(/\s+/g, " ").trim())
+    .filter((l) => l !== "");
+
+  for (let i = 0; i < lineas.length; i += 1) {
+    const linea = lineas.at(i) ?? "";
+    for (const patron of [ETIQUETAS_OPERACION, ETIQUETAS_REFERENCIA]) {
+      const codigo = (linea.match(patron)?.[1] ?? "").trim();
+      if (esCodigoReferencia(codigo)) return codigo;
+    }
+
+    // Campos apilados: "Nro. de referencia:" en una línea y el código en la
+    // siguiente. Se exige que la línea siguiente empiece por un código válido
+    // para no casar "Referencia:" con la etiqueta del campo siguiente.
+    if (!ETIQUETA_REFERENCIA_SOLA.test(linea)) continue;
+    const siguiente = lineas.at(i + 1) ?? "";
+    const codigoSiguiente = (siguiente.match(CODIGO_REFERENCIA_INICIO)?.[1] ?? "").trim();
+    if (esCodigoReferencia(codigoSiguiente)) return codigoSiguiente;
   }
   return "";
 }
@@ -667,6 +796,9 @@ const ETIQUETAS_SOLAS = new Set([
   "monto",
   "monto total",
   "monto bs",
+  "monto (bs)",
+  "monto (bs.)",
+  "monto de la operacion",
   "importe",
   "total",
   "referencia",
@@ -684,6 +816,7 @@ const ETIQUETAS_SOLAS = new Set([
   "fecha",
   "fecha de pago",
   "fecha y hora",
+  "fecha y hora del envio",
   "concepto",
   "motivo",
   "descripcion",
@@ -696,7 +829,7 @@ function esEtiquetaSola(linea: string): boolean {
 }
 
 const PREFIJO_SIN_DOS_PUNTOS =
-  /^(monto\s+total|monto\s+bs|monto|importe|total|nro\.?\s*de\s*operaci[oó]n|n[uú]mero\s*de\s*la\s*operaci[oó]n|n°\s*de\s*operaci[oó]n|c[oó]digo\s*de\s*operaci[oó]n|nro\.?\s*operaci[oó]n|referencia|ref|operaci[oó]n|banco\s+emisor|banco\s+origen|banco\s+destino)\s+(#?\s*\S.*)$/i;
+  /^(monto\s+total|monto\s+bs|monto\s*\(bs\.?\)|monto|importe|total|nro\.?\s*de\s*operaci[oó]n|n[uú]mero\s*de\s*la\s*operaci[oó]n|n°\s*de\s*operaci[oó]n|c[oó]digo\s*de\s*operaci[oó]n|nro\.?\s*operaci[oó]n|referencia|ref|operaci[oó]n|banco\s+emisor|banco\s+origen|banco\s+destino)\s+(#?\s*\S.*)$/i;
 
 /**
  * Convierte el texto crudo del OCR en una lista estructurada de pares
@@ -739,9 +872,12 @@ export function extraerFilasJson(
           pushFila(posibleClave, posibleValor);
           continue;
         }
-        // "Etiqueta:" al final y el valor viene en la línea siguiente.
+        // "Etiqueta:" al final y el valor viene en la línea siguiente. Las
+        // fechas con hora ("05/11/2026 a las 6:48:20 AM") sí llevan ":".
         const siguiente = lineas.at(i + 1) ?? "";
-        if (siguiente && !siguiente.includes(":")) {
+        const esFechaApilada =
+          ETIQUETA_FECHA.test(posibleClave) && Boolean(parseFechaDeValor(siguiente));
+        if (siguiente && (!siguiente.includes(":") || esFechaApilada)) {
           pushFila(posibleClave, siguiente);
           i += 1;
           continue;
@@ -891,10 +1027,15 @@ export function analizarTextoComprobante(
       filas.find(
         (f) =>
           f.campo === "" &&
-          !/destino/i.test(f.clave) &&
+          !/destino|beneficiario|receptor/i.test(f.clave) &&
           parseBancoDeValor(`${f.clave} ${f.valor}`) === heuristica.bank
       ) ??
-      filas.find((f) => f.campo === "" && parseBancoDeValor(f.valor) === heuristica.bank);
+      filas.find(
+        (f) =>
+          f.campo === "" &&
+          !/destino|beneficiario|receptor/i.test(`${f.clave} ${f.valor}`) &&
+          parseBancoDeValor(f.valor) === heuristica.bank
+      );
     if (filaEmisor) {
       filaEmisor.campo = "bank";
       tieneBank = true;

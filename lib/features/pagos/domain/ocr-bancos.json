@@ -13,9 +13,19 @@
     {
       "banco": "Mercantil",
       "campos": {
-        "bank": ["banco emisor", "banco origen", "banco"],
-        "reference_number": ["referencia", "nro. de referencia", "numero de referencia", "operacion"],
-        "amount_bs": ["monto", "monto bs", "importe"],
+        "bank": ["banco emisor", "banco origen", "banco", "tpago"],
+        "reference_number": ["nro. de referencia", "nro de referencia", "numero de referencia", "referencia", "operacion"],
+        "amount_bs": ["monto (bs.)", "monto (bs)", "monto bs", "monto", "monto de la operacion", "monto total", "importe"],
+        "paid_at": ["fecha y hora del envio", "fecha", "fecha de pago", "fecha y hora"],
+        "payment_note": ["concepto", "motivo", "descripcion", "nota", "comentario"]
+      }
+    },
+    {
+      "banco": "Bancamiga",
+      "campos": {
+        "bank": [],
+        "reference_number": ["numero de referencia", "nro. de referencia", "nro de referencia", "referencia", "operacion"],
+        "amount_bs": ["monto de la operacion", "monto bs", "monto", "importe"],
         "paid_at": ["fecha", "fecha de pago", "fecha y hora"],
         "payment_note": ["concepto", "motivo", "descripcion", "nota", "comentario"]
       }

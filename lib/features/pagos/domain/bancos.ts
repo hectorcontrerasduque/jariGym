@@ -80,7 +80,7 @@ export const ALIAS_BANCOS: BancoAlias[] = [
     nombre: "Instituto Municipal de Crédito Popular",
     alias: ["imcp", "credito popular"],
   },
-  { nombre: "Mercantil", alias: ["banco mercantil"] },
+  { nombre: "Mercantil", alias: ["banco mercantil", "tpago"] },
   { nombre: "N58 Banco Digital", alias: ["n58"] },
   { nombre: "R4", alias: ["r4", "mi banco", "r4 banco microfinanciero"] },
   {

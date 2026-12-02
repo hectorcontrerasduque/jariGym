@@ -27,7 +27,7 @@ const STORAGE_KEY_PATRONES = "gym_ocr_bancos_v1";
 interface ModalLecturaComprobanteProps {
   isOpen: boolean;
   onClose: () => void;
-  onApply: (datos: DatosComprobante) => void;
+  onApply: (datos: DatosComprobante, file: File | null) => void;
 }
 
 export function ModalLecturaComprobante({
@@ -206,7 +206,7 @@ export function ModalLecturaComprobante({
       void guardarPatronBancoOcr(datosResueltos.bank, filas);
     }
 
-    onApply(datosResueltos);
+    onApply(datosResueltos, file);
     showToast(messages.bolivares.lecturaImagen.datosAplicados, "success");
     handleClose();
   };

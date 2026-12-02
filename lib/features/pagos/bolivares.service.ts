@@ -7,25 +7,18 @@ import { estaCubierto, restanteUsd, type DetalleInput } from "./domain/bolivares
 import { distribuirSecuencial } from "./domain/cobertura";
 import { canonicalizarBanco } from "./domain/bancos";
 import { validarMetodoUnicoPorMes } from "./metodo-mes";
+import { comprimirImagen } from "./comprimir-imagen";
 
 /**
  * BolivaresService — flujo de pago en bolívares (payment_bolivares).
  *
- * PROPIO DE ESTE FLUJO (no toca el proceso de efectivo):
- * 1. Crear: payments(pendiente) + payment_detail (payment_amount = amount_usd)
- *    + payment_bolivares 1:1 por cada detalle, con snapshot de la tasa BCV vigente
- *    y una imagen en `comprobantes/payments/<payment_id>/comprobante.<ext>`.
- * 2. Conciliar (solo super_admin, desde el módulo Pagos): marca
- *    payment_bolivares.reconciled = true. Eso NO aprueba el pago por sí solo.
- * 3. Aprobar: solo si para CADA (mes, año, tipo) del pago la SUMA de amount_usd
- *    de TODOS los payment_bolivares reconciliados de ese grupo es >= el monto
- *    mensual/inscripción configurado. Si algún grupo falta, el pago queda
- *    pendiente (pago parcial) y se conserva la imagen para la siguiente conciliación.
- * 4. Al aprobar (o rechazar/eliminar): se borran las imágenes del Storage para
- *    no acumular basura. `limpiarImagenesHuerfanas()` barre huérfanos.
- *
- * El monto en USD de payment_detail.payment_amount SIEMPRE es igual al amount_usd
- * de su fila payment_bolivares (regla de integridad 1:1).
+ * 1. Crear: payments(pendiente) + payment_detail + payment_bolivares 1:1 con
+ *    snapshot BCV y una imagen comprimida en
+ *    `comprobantes/payments/<payment_id>/<bill_code|payment_id>.<ext>`.
+ * 2. Conciliar (super_admin): marca reconciled. No aprueba por sí solo.
+ * 3. Aprobar: solo si cada grupo (mes,año,tipo) está cubierto por montos reconciliados.
+ * 4. Borrado: al rechazar/eliminar se borra la imagen; aprobados/pendientes
+ *    caducan a los 2 meses (cleanup en cron).
  */
 
 const BUCKET = "comprobantes";
@@ -241,11 +234,15 @@ export class BolivaresService {
         throw new Error(detError?.message || messages.toast.pagoError);
       }
 
-      // 3) Imagen — una por pago, ruta predecible para borrado limpio.
+      // 3) Imagen — una por pago, comprimida y con código de pago en el nombre.
       if (input.comprobante) {
-        const subida = await this.subirComprobante(pago.id, input.comprobante);
+        const subida = await this.subirComprobante(
+          pago.id,
+          input.comprobante,
+          referencia || pago.id
+        );
         imageUrl = subida.path;
-        imageFilename = input.comprobante.name;
+        imageFilename = subida.nombre;
       }
 
       // 4) payment_bolivares 1:1 con cada payment_detail (solo pagos BS).
@@ -290,18 +287,26 @@ export class BolivaresService {
     }
   }
 
-  /** Sube (o sobreescribe) la imagen del pago en payments/<payment_id>/comprobante.<ext>. */
+  /**
+   * Sube la imagen del comprobante en
+   * `payments/<payment_id>/<codigoPago>.<ext>`, comprimida (JPEG ligero).
+   * `codigoPago` enlaza la imagen con el pago (bill_code o payment_id).
+   */
   private async subirComprobante(
     paymentId: string,
-    file: File
-  ): Promise<{ path: string }> {
-    const ext = EXT_DE(file);
-    const path = `${CARPETA_PAGOS}/${paymentId}/comprobante.${ext}`;
+    file: File,
+    codigoPago: string
+  ): Promise<{ path: string; nombre: string }> {
+    const comprimido = await comprimirImagen(file);
+    const ext = EXT_DE(comprimido);
+    const codigo = nombreSeguro(codigoPago) || paymentId;
+    const nombre = `${codigo}.${ext}`;
+    const path = `${CARPETA_PAGOS}/${paymentId}/${nombre}`;
     const { error } = await this.supabase.storage
       .from(BUCKET)
-      .upload(path, file, { upsert: true, contentType: file.type || undefined });
+      .upload(path, comprimido, { upsert: true, contentType: comprimido.type || undefined });
     if (error) throw new Error(error.message);
-    return { path };
+    return { path, nombre };
   }
 
   // ── Lectura ───────────────────────────────────────────────────────────────
@@ -547,16 +552,30 @@ export class BolivaresService {
     await this.supabase.storage.from(BUCKET).remove(limpias);
   }
 
-  /** Borra todas las imágenes asociadas a un pago (payment_bolivares.image_url). */
+  /** Borra todas las imágenes asociadas a un pago (BS + no-BS). */
   async borrarImagenesDePago(paymentId: string): Promise<void> {
-    const { data } = await this.supabase
-      .from("payment_bolivares")
-      .select("image_url")
-      .eq("payment_id", paymentId);
-    const paths = (data || [])
-      .map((r) => r.image_url as string | null)
-      .filter((p): p is string => Boolean(p));
-    await this.borrarImagenes(paths);
+    const [{ data: bolivares }, { data: pago }] = await Promise.all([
+      this.supabase
+        .from("payment_bolivares")
+        .select("image_url")
+        .eq("payment_id", paymentId),
+      this.supabase
+        .from("payments")
+        .select("receipt_url")
+        .eq("id", paymentId)
+        .maybeSingle(),
+    ]);
+    const paths = [
+      ...(bolivares || []).map((r) => r.image_url as string | null),
+      pago?.receipt_url ? rutaDeUrl(pago.receipt_url as string) : null,
+    ].filter((p): p is string => Boolean(p));
+    // La carpeta propia del pago también se vacía (imagen no listada en BD).
+    const prefijo = `${CARPETA_PAGOS}/${paymentId}`;
+    const { data: archivos } = await this.supabase.storage
+      .from(BUCKET)
+      .list(prefijo);
+    const enCarpeta = (archivos || []).map((a) => `${prefijo}/${a.name}`);
+    await this.borrarImagenes([...paths, ...enCarpeta]);
   }
 
   /**
@@ -594,6 +613,32 @@ export class BolivaresService {
       }
     }
     return borrados;
+  }
+}
+
+/** Código de pago seguro para nombre de archivo. */
+function nombreSeguro(codigo: string): string {
+  return (codigo || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+}
+
+/**
+ * Extrae la ruta del bucket de una URL (pública o firmada) de Supabase Storage.
+ * Si ya es una ruta (`payments/...` o `<user>/...`), la devuelve tal cual.
+ */
+function rutaDeUrl(valor: string): string | null {
+  if (!valor) return null;
+  try {
+    if (!/^https?:\/\//i.test(valor)) return valor; // ya es ruta
+    const url = new URL(valor);
+    const marcador = `/comprobantes/`;
+    const idx = url.pathname.indexOf(marcador);
+    if (idx >= 0) return decodeURIComponent(url.pathname.slice(idx + marcador.length));
+    // URL firmada: /storage/v1/object/sign/comprobantes/<path>?token=...
+    const signIdx = url.pathname.indexOf(`/comprobantes/`);
+    if (signIdx >= 0) return decodeURIComponent(url.pathname.slice(signIdx + `/comprobantes/`.length));
+    return null;
+  } catch {
+    return null;
   }
 }
 

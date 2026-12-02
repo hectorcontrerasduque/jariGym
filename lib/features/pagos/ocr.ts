@@ -117,14 +117,16 @@ function primerBancoEmisorEnTexto(texto: string): string {
 
   for (let i = 0; i < lineas.length; i += 1) {
     const linea = lineas.at(i) ?? "";
+    const tieneDosPuntos = linea.includes(":");
     if (ETIQUETA_DESTINO.test(linea)) {
       // La etiqueta puede traer el valor en la misma línea o en la siguiente.
-      if (!linea.includes(":") && i + 1 < lineas.length) i += 1;
+      if (!tieneDosPuntos && i + 1 < lineas.length) i += 1;
       continue;
     }
-    if (ETIQUETA_BANCO_GENERICA.test(linea)) {
+    const esBancoGenerico = ETIQUETA_BANCO_GENERICA.test(linea) || /^banco$/i.test(linea);
+    if (esBancoGenerico) {
       genericas.push(linea);
-      const valor = linea.slice(linea.indexOf(":") + 1).trim();
+      const valor = tieneDosPuntos ? linea.slice(linea.indexOf(":") + 1).trim() : "";
       if (!valor && i + 1 < lineas.length) {
         genericas.push(lineas.at(i + 1) ?? "");
         i += 1;
@@ -450,11 +452,12 @@ function esLineaUtilRescate(linea: string): boolean {
   );
 }
 
-/** ¿Falta alguno de los campos clave aunque su etiqueta aparezca en el texto? */
+/** ¿Falta alguno de los campos clave? La fecha se rescata siempre que falte
+ * (la etiqueta puede no haberse leído en el primer OCR). */
 function necesitaRescate(texto: string): boolean {
   return (
     extraerMonto(texto) === 0 ||
-    (!extraerFecha(texto) && ETIQUETA_FECHA.test(texto)) ||
+    !extraerFecha(texto) ||
     (!extraerReferencia(texto) && ETIQUETA_REFERENCIA_SOLA.test(texto)) ||
     (!extraerNota(texto) && ETIQUETA_NOTA.test(texto))
   );
@@ -508,8 +511,19 @@ export function extraerDatos(texto: string): DatosComprobante {
 }
 
 /** Detecta una fecha en un valor libre y la devuelve en ISO (YYYY-MM-DD). */
+const MESES_ES: Record<string, number> = {
+  enero: 1, ene: 1, febrero: 2, feb: 2, marzo: 3, mar: 3, abril: 4, abr: 4,
+  mayo: 5, may: 5, junio: 6, jun: 6, julio: 7, jul: 7, agosto: 8, ago: 8,
+  septiembre: 9, setiembre: 9, sep: 9, sept: 9, octubre: 10, oct: 10,
+  noviembre: 11, nov: 11, diciembre: 12, dic: 12,
+};
+
 export function parseFechaDeValor(valor: string): string {
-  const t = valor.trim();
+  // Tolera confusión OCR O/o ↔ 0 cuando es adyacente a un dígito (p.ej. "O1-12-2026").
+  const t = valor
+    .trim()
+    .replace(/([0-9])[Oo]/g, "$10")
+    .replace(/[Oo]([0-9])/g, "0$1");
   // DD/MM/YYYY (o DD-MM-YYYY / DD.MM.YYYY), año de 2 o 4 dígitos.
   const dmy = t.match(/\b(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{2,4})\b/);
   if (dmy) {
@@ -526,6 +540,17 @@ export function parseFechaDeValor(valor: string): string {
     const mes = Number(iso[2]);
     const dia = Number(iso[3]);
     if (esFechaValida(anio, mes, dia)) return aIso(anio, mes, dia);
+  }
+  // "1 dic 2026" / "1 de diciembre de 2026" (mes en español).
+  const mesEs = t.match(
+    // eslint-disable-next-line security/detect-unsafe-regex -- alternancia de literales
+    /\b(\d{1,2})\s+(?:de\s+)?(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre|ene|feb|mar|abr|may|jun|jul|ago|sep|sept|oct|nov|dic)\b(?:\s+de)?\s+(\d{4})\b/i
+  );
+  if (mesEs) {
+    const dia = Number(mesEs[1]);
+    const mes = MESES_ES[mesEs[2].toLowerCase()];
+    const anio = Number(mesEs[3]);
+    if (mes && esFechaValida(anio, mes, dia)) return aIso(anio, mes, dia);
   }
   return "";
 }
@@ -890,7 +915,7 @@ export function extraerFilasJson(
     if (
       esEtiquetaSola(linea) &&
       siguiente &&
-      !siguiente.includes(":") &&
+      (!siguiente.includes(":") || Boolean(parseFechaDeValor(siguiente))) &&
       !esEtiquetaSola(siguiente)
     ) {
       pushFila(linea, siguiente);
@@ -938,15 +963,23 @@ export function parseBancoDeValor(valor: string): string {
   return bancoPorCodigoEnTexto(valor);
 }
 
-/** Extrae solo los dígitos de referencia desde el valor de una celda. */
+/** Extrae la referencia desde el valor de una celda (sin tomar texto como "exitosa"). */
 export function parseReferenciaDeValor(valor: string): string {
   const porEtiqueta = extraerReferencia(valor);
   if (porEtiqueta) {
     const soloDigitos = porEtiqueta.replace(/\D/g, "");
-    return soloDigitos || porEtiqueta;
+    if (soloDigitos.length >= 4) return soloDigitos;
   }
-  const digitos = valor.replace(/\D/g, "");
-  return digitos || valor.trim();
+  const m = valor.match(/\d[\d\s-]{3,}\d/);
+  if (m) {
+    const digitos = m[0].replace(/\D/g, "");
+    if (digitos.length >= 4) return digitos;
+  }
+  const soloDigitos = valor.replace(/\D/g, "");
+  if (soloDigitos.length >= 4 && soloDigitos.length === valor.trim().replace(/[\s-]/g, "").length) {
+    return soloDigitos;
+  }
+  return "";
 }
 
 /**
@@ -1006,18 +1039,39 @@ export function analizarTextoComprobante(
 
   const filas: FilaJsonComprobante[] = filasCrudas.map((f) => ({ ...f, campo: "" }));
 
-  const asignarPrimeroPorClave = (claves: Set<string>, destino: CampoDestinoOcr): boolean => {
+  const asignarPrimeroPorClave = (
+    claves: Set<string>,
+    destino: CampoDestinoOcr,
+    validar?: (f: FilaJsonComprobante) => boolean
+  ): boolean => {
     if (claves.size === 0 || !destino) return false;
-    const encontrada = filas.find((f) => f.campo === "" && claves.has(f.claveNormalizada));
+    const candidatos = filas.filter((f) => f.campo === "" && claves.has(f.claveNormalizada));
+    const encontrada = validar ? candidatos.find(validar) : candidatos[0];
     if (!encontrada) return false;
     encontrada.campo = destino;
     return true;
   };
 
-  // Paso 1: casar usando las etiquetas aprendidas del banco en ocr-bancos.json
-  let tieneBank = asignarPrimeroPorClave(clavesBank, "bank");
-  let tieneRef = asignarPrimeroPorClave(clavesRef, "reference_number");
-  let tieneMonto = asignarPrimeroPorClave(clavesMonto, "amount_bs");
+  // Paso 1: casar usando las etiquetas aprendidas del banco en ocr-bancos.json.
+  // Bank/monto/ref se validan contra la heurística para no asignar destino/etiqueta equivocada.
+  let tieneBank = asignarPrimeroPorClave(
+    clavesBank,
+    "bank",
+    heuristica.bank ? (f) => parseBancoDeValor(f.valor) === heuristica.bank : undefined
+  );
+  let tieneRef = asignarPrimeroPorClave(
+    clavesRef,
+    "reference_number",
+    heuristica.reference_number
+      ? (f) =>
+          parseReferenciaDeValor(f.valor).replace(/\D/g, "") ===
+          heuristica.reference_number.replace(/\D/g, "")
+      : (f) => parseReferenciaDeValor(f.valor).length >= 4
+  );
+  let tieneMonto = asignarPrimeroPorClave(clavesMonto, "amount_bs", (f) => {
+    const m = parseMontoDeValor(f.valor);
+    return m > 0 && (heuristica.amount_bs === 0 || m === heuristica.amount_bs);
+  });
   let tieneFecha = asignarPrimeroPorClave(clavesFecha, "paid_at");
   let tieneNota = asignarPrimeroPorClave(clavesNota, "payment_note");
 
@@ -1072,6 +1126,19 @@ export function analizarTextoComprobante(
     );
     if (filaRef) {
       filaRef.campo = "reference_number";
+      tieneRef = true;
+    }
+  }
+  if (!tieneRef) {
+    const filaRefEtiqueta = filas.find(
+      (f) =>
+        f.campo === "" &&
+        !/cedula|identificaci[oó]n|documento|celular|tel[eé]fono|cuenta|tarjeta/i.test(f.clave) &&
+        /referencia|operaci[oó]n|secuencia|transacci[oó]n/i.test(f.clave) &&
+        parseReferenciaDeValor(f.valor).length >= 4
+    );
+    if (filaRefEtiqueta) {
+      filaRefEtiqueta.campo = "reference_number";
       tieneRef = true;
     }
   }

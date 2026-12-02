@@ -43,6 +43,7 @@ export function ModalLecturaComprobante({
   const [filas, setFilas] = useState<FilaJsonComprobante[]>([]);
   const [bancoDetectado, setBancoDetectado] = useState("");
   const [mostrarCamposCapturados, setMostrarCamposCapturados] = useState(false);
+  const [datosHeuristica, setDatosHeuristica] = useState<DatosComprobante | null>(null);
   const versionRef = useRef(0);
 
   // Al abrir la modal, sincroniza el catálogo de patrones desde disco (+ fallback localStorage).
@@ -84,6 +85,7 @@ export function ModalLecturaComprobante({
     setFilas([]);
     setBancoDetectado("");
     setMostrarCamposCapturados(false);
+    setDatosHeuristica(null);
   };
 
   const handleClose = () => {
@@ -104,6 +106,7 @@ export function ModalLecturaComprobante({
       if (version !== versionRef.current) return;
       setFilas(resultado.filas);
       setBancoDetectado(resultado.bancoDetectado);
+      setDatosHeuristica(resultado.datos);
 
       const yaConfigurado = Boolean(
         resultado.datos.bank &&
@@ -154,10 +157,17 @@ export function ModalLecturaComprobante({
     );
   };
 
-  const datosResueltos = useMemo(
-    () => resolverDatosDesdeFilas(filas, bancoDetectado),
-    [filas, bancoDetectado]
-  );
+  const datosResueltos = useMemo(() => {
+    const desdeFilas = resolverDatosDesdeFilas(filas, bancoDetectado);
+    const heuristica = datosHeuristica;
+    return {
+      amount_bs: desdeFilas.amount_bs || heuristica?.amount_bs || 0,
+      bank: desdeFilas.bank || heuristica?.bank || "",
+      reference_number: desdeFilas.reference_number || heuristica?.reference_number || "",
+      paid_at: desdeFilas.paid_at || heuristica?.paid_at || "",
+      payment_note: desdeFilas.payment_note || heuristica?.payment_note || "",
+    };
+  }, [filas, bancoDetectado, datosHeuristica]);
 
   const bancoTienePatron = useMemo(
     () =>

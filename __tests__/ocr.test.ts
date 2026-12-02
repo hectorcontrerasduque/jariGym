@@ -542,3 +542,170 @@ describe("ocr — rescate de campos apilados en modo oscuro", () => {
     expect(extraerDatos(unido).payment_note).toBe("Sophia");
   });
 });
+describe("comprobantes reales (Bancaribe, Banesco apilado, BBVA Provincial, BDV claro)", () => {
+  it("Bancaribe: extrae banco/ref/monto/nota del texto real (fecha ausente en OCR base)", () => {
+    const texto = [
+      "BANCARIBE <p”",
+      "¡Operación exitosa!",
+      "",
+      "Monto: Bs. 2.500,00",
+      "Referencia: 34795365",
+      "Celular de origen: 04242028657",
+      "Celular de destino: 04263057550",
+      "Banco del beneficiario: BANCO DE VENEZUELA",
+      "Identificación del V-17757607",
+      "beneficiario:",
+      "",
+      "Concepto: pago",
+      "",
+      "Procesado por Suiche 7B",
+    ].join("\n");
+
+    const analisis = analizarTextoComprobante(texto);
+    const vista = resolverDatosDesdeFilas(analisis.filas, analisis.bancoDetectado);
+
+    expect(analisis.bancoDetectado).toBe("Bancaribe");
+    expect(vista.bank).toBe("Bancaribe");
+    expect(analisis.datos.reference_number).toBe("34795365");
+    expect(vista.reference_number).toBe("34795365");
+    expect(analisis.datos.amount_bs).toBe(2500);
+    expect(vista.amount_bs).toBe(2500);
+    expect(analisis.datos.payment_note.toLowerCase()).toBe("pago");
+  });
+
+  it("Bancaribe: si el OCR lee la fecha de la píldora, la parsea (dd-mm-aaaa + hora)", () => {
+    const texto = [
+      "BANCARIBE",
+      "Tipo de operación: Pago Móvil Emisor: Moncada Contreras Johansy Andrea",
+      "Fecha: 01-12-2026 08:16 PM",
+      "Monto: Bs. 2.500,00",
+      "Referencia: 34795365",
+      "Banco del beneficiario: BANCO DE VENEZUELA",
+      "Concepto: pago",
+    ].join("\n");
+
+    const analisis = analizarTextoComprobante(texto);
+    const vista = resolverDatosDesdeFilas(analisis.filas, analisis.bancoDetectado);
+
+    expect(vista.bank).toBe("Bancaribe");
+    expect(vista.paid_at).toBe("2026-12-01");
+    expect(vista.amount_bs).toBe(2500);
+    expect(vista.reference_number).toBe("34795365");
+  });
+
+  it("Banesco: fecha apilada con hora (FECHA / 01/12/2026 07:48PM) se asigna en la vista", () => {
+    const texto = [
+      "¡Operación Exitosa!",
+      "NÚMERO DE REFERENCIA",
+      "063354006591",
+      "FECHA",
+      "01/12/2026 07:48PM",
+      "NÚMERO CELULAR DE ORIGEN",
+      "04**-**0194",
+      "NÚMERO CELULAR DE DESTINO",
+      "0426-3057550",
+      "IDENTIFICACIÓN RECEPTOR",
+      "V-17757607",
+      "BANCO EMISOR",
+      "BANESCO BANCO UNIVERSAL S.A.C.A.",
+      "BANCO RECEPTOR",
+      "BANCO DE VENEZUELA",
+      "MONTO DE LA OPERACIÓN",
+      "Bs. 2.500,00",
+      "CONCEPTO",
+      "Pago arbitraje thiago",
+    ].join("\n");
+
+    const analisis = analizarTextoComprobante(texto);
+    const vista = resolverDatosDesdeFilas(analisis.filas, analisis.bancoDetectado);
+
+    expect(analisis.bancoDetectado).toBe("Banesco");
+    expect(vista.bank).toBe("Banesco");
+    expect(vista.reference_number).toBe("063354006591");
+    expect(vista.paid_at).toBe("2026-12-01");
+    expect(vista.amount_bs).toBe(2500);
+    expect(vista.payment_note).toBe("Pago arbitraje thiago");
+    expect(analisis.filas.find((f) => f.campo === "paid_at")?.claveNormalizada).toBe("fecha");
+  });
+
+  it("BBVA Provincial: banco correcto, fecha '1 dic 2026' y monto bajo 'Monto enviado'", () => {
+    const texto = [
+      "Pago móvil",
+      "",
+      "Operación exitosa",
+      "Fecha",
+      "",
+      "1 dic 2026",
+      "",
+      "Hora",
+      "",
+      "20:20",
+      "",
+      "Tipo de operación",
+      "Pago móvil",
+      "",
+      "Monto",
+      "",
+      "Monto enviado",
+      "",
+      "Bs. 2.500,00",
+      "",
+      "Destino",
+      "",
+      "Número de documento",
+      "V 17757607",
+      "",
+      "Número de celular",
+      "04263057550",
+      "",
+      "Banco",
+      "",
+      "BANCO VENEZUELA",
+      "Concepto",
+      "",
+      "Pago",
+      "",
+      "Número de referencia",
+      "000004210",
+      "",
+      "Centro Financiero Provincial - Av. Este O San Bernardino - Caracas Venezuela RIF",
+      "J-00002967-9.",
+    ].join("\n");
+
+    const analisis = analizarTextoComprobante(texto);
+    const vista = resolverDatosDesdeFilas(analisis.filas, analisis.bancoDetectado);
+
+    expect(analisis.bancoDetectado).toBe("BBVA Provincial");
+    expect(vista.bank).toBe("BBVA Provincial");
+    expect(vista.paid_at).toBe("2026-12-01");
+    expect(vista.amount_bs).toBe(2500);
+    expect(vista.reference_number).toBe("000004210");
+    expect(vista.payment_note).toBe("Pago");
+    // el monto real debe estar seleccionado, no la fila "Monto enviado"
+    expect(analisis.filas.find((f) => f.campo === "amount_bs")?.valor).toContain("2.500,00");
+  });
+
+  it("BDV PagomóvilBDV Personas (fondo blanco): regresión, todos los campos", () => {
+    const texto = [
+      "PagomóvilBDV Personas",
+      "2.500,00 Bs",
+      "Fecha: 01/12/2026",
+      "Operación: 008229872801 nm)",
+      "Identificación: 17757607",
+      "Origen: 0102 18843",
+      "Destino: 04263057550",
+      "Banco: 0102 - BANCO DE VENEZUELA",
+      "Concepto: arbitraje Mathias Gutierrez",
+    ].join("\n");
+
+    const analisis = analizarTextoComprobante(texto);
+    const vista = resolverDatosDesdeFilas(analisis.filas, analisis.bancoDetectado);
+
+    expect(analisis.bancoDetectado).toBe("Banco de Venezuela");
+    expect(vista.bank).toBe("Banco de Venezuela");
+    expect(vista.paid_at).toBe("2026-12-01");
+    expect(vista.amount_bs).toBe(2500);
+    expect(vista.reference_number).toBe("008229872801");
+    expect(vista.payment_note).toBe("arbitraje Mathias Gutierrez");
+  });
+});

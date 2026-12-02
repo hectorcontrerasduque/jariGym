@@ -604,8 +604,8 @@ function MisPagosContent() {
       return;
     }
 
-    // Push sin decidir ⇒ ofrece activarlo antes de enviar (el pago nunca se bloquea).
-    if (debePedirActivacion(await calcularEstadoPush())) {
+    // Push sin decidir ⇒ ofrece activarlo antes de enviar (solo si admin lo habilitó).
+    if (gymConfig?.push_enabled && debePedirActivacion(await calcularEstadoPush())) {
       setShowModalPush(true);
       return;
     }
@@ -813,6 +813,8 @@ function MisPagosContent() {
             : "Pago registrado (pendiente de aprobación)",
         "success"
       );
+      const anioPagoCreado = detallesEsperados.find((d) => d.year_number)?.year_number ?? anioSeleccionado;
+      setAnioPagos(anioPagoCreado);
       setFormData(formDataInicial());
       setComprobante(null);
       setSubmitted(false);

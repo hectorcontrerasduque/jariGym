@@ -58,10 +58,10 @@ export const ALIAS_BANCOS: BancoAlias[] = [
     alias: ["banfanb", "fuerza armada", "banco de la fuerza armada"],
   },
   { nombre: "Banco de Venezuela", alias: ["bdv", "banco venezuela", "bco venezuela"] },
-  { nombre: "Banco del Tesoro", alias: ["bdt"] },
+  { nombre: "Banco del Tesoro", alias: ["tesoro"] },
   {
     nombre: "Banco Digital de los Trabajadores",
-    alias: ["bicentenario", "banco bicentenario", "digital de los trabajadores"],
+    alias: ["bdt", "bicentenario", "banco bicentenario", "digital de los trabajadores"],
   },
   { nombre: "Banco Fondo Común", alias: ["bfc", "fondo comun", "banco fondo comun"] },
   {

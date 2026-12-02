@@ -56,6 +56,15 @@ describe("buscarBancos", () => {
     expect(buscarBancos("0134")).toEqual([]);
   });
 
+  it("BDT es Banco Digital de los Trabajadores, no Tesoro", () => {
+    expect(canonicalizarBanco("BDT")).toBe("Banco Digital de los Trabajadores");
+    expect(canonicalizarBanco("bdt")).toBe("Banco Digital de los Trabajadores");
+    expect(buscarBancos("bdt")).toEqual(["Banco Digital de los Trabajadores"]);
+    expect(bancosEnTexto("Banco emisor: BDT")[0]?.nombre).toBe(
+      "Banco Digital de los Trabajadores"
+    );
+  });
+
   it("sin coincidencias devuelve []", () => {
     expect(buscarBancos("zzzz")).toEqual([]);
   });

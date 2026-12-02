@@ -49,6 +49,16 @@
         "paid_at": ["fecha", "fecha de pago", "fecha y hora"],
         "payment_note": ["concepto", "motivo", "descripcion", "nota", "comentario"]
       }
+    },
+    {
+      "banco": "Banco Digital de los Trabajadores",
+      "campos": {
+        "bank": ["banco emisor", "banco origen", "banco", "emisor", "origen"],
+        "reference_number": ["referencia", "nro. de referencia", "numero de referencia", "nro. de operacion", "operacion", "nro de referencia"],
+        "amount_bs": ["monto", "monto bs", "monto (bs)", "monto total", "importe", "monto de la operacion"],
+        "paid_at": ["fecha", "fecha de pago", "fecha y hora", "fecha y hora del envio"],
+        "payment_note": ["concepto", "motivo", "descripcion", "nota", "comentario"]
+      }
     }
   ]
 }

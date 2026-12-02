@@ -63,7 +63,8 @@ describe("BolivaresService.crearPago", () => {
     expect(payload[0].amount_usd).toBe(15);
     expect(payload[0].amount_bs).toBe(1500);
     expect(payload[0].reconciled).toBe(false);
-    expect(payload[0].image_url).toBe(`payments/${PAGO_ID}/comprobante.jpg`);
+    const mes = new Date().toISOString().slice(0, 7);
+    expect(payload[0].image_url).toBe(`payments/${mes}/${PAGO_ID}/0001234567.jpg`);
     // payment_amount del detail = amount_usd del bolivar (1:1)
     const detInsert = fake.callsTo("payment_detail", "insert")[0].payload as Array<{ payment_amount: number }>;
     expect(detInsert[0].payment_amount).toBe(payload[0].amount_usd);

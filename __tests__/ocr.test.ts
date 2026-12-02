@@ -708,4 +708,24 @@ describe("comprobantes reales (Bancaribe, Banesco apilado, BBVA Provincial, BDV 
     expect(vista.reference_number).toBe("008229872801");
     expect(vista.payment_note).toBe("arbitraje Mathias Gutierrez");
   });
+
+  it("Banco Digital de los Trabajadores: BDT no se confunde con Tesoro", () => {
+    const texto = [
+      "Banco Digital de los Trabajadores",
+      "Pago Móvil",
+      "Monto: 1.500,00 Bs",
+      "Fecha: 15/03/2026",
+      "Banco emisor: BDT",
+      "Nro. de referencia: 00012345678",
+      "Concepto: mensualidad",
+    ].join("\n");
+
+    const analisis = analizarTextoComprobante(texto);
+    const vista = resolverDatosDesdeFilas(analisis.filas, analisis.bancoDetectado);
+
+    expect(analisis.bancoDetectado).toBe("Banco Digital de los Trabajadores");
+    expect(vista.bank).toBe("Banco Digital de los Trabajadores");
+    expect(vista.reference_number).toBe("00012345678");
+    expect(vista.amount_bs).toBe(1500);
+  });
 });

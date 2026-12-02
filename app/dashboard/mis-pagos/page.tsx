@@ -31,6 +31,9 @@ import { DatosPagoBs } from "@/components/pagos/datos-pago-bs";
 import { BancoInput } from "@/components/pagos/banco-input";
 import { canonicalizarBanco } from "@/lib/features/pagos/domain/bancos";
 import { ModalLecturaComprobante } from "@/components/pagos/modal-lectura-comprobante";
+import { ComprobanteInput } from "@/components/pagos/comprobante-input";
+import { ModalActivarPush } from "@/components/push/modal-activar-push";
+import { calcularEstadoPush, debePedirActivacion } from "@/lib/features/push/dispositivo";
 import type { Payment, Profile, MetodoPago, PaymentMethod, GymConfig, PaymentBolivar } from "@/lib/types";
 
 /** Estado vacío del formulario de pago (incluye campos BS). */
@@ -205,6 +208,10 @@ function MisPagosContent() {
   const [urlImagenSel, setUrlImagenSel] = useState<string | null>(null);
   /** true = imagen del comprobante a tamaño completo sobre el modal. */
   const [imagenExpandida, setImagenExpandida] = useState(false);
+  /** Comprobante adjunto (BS/Binance). */
+  const [comprobante, setComprobante] = useState<File | null>(null);
+  /** Modal interstitial de activación de push tras registrar pago. */
+  const [showModalPush, setShowModalPush] = useState(false);
 
   const fetchMisPagosData = useCallback(async () => {
     const requestId = ++fetchRequestIdRef.current;
@@ -563,8 +570,7 @@ function MisPagosContent() {
     return () => { cancelado = true; };
   }, [modalOpen, selectedPago]);
 
-  const handleSubmitPago = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const ejecutarPago = async () => {
     setSubmitted(true);
 
     if (!formData.solicitar_suspension && metodosHabilitados.length === 0) {
@@ -597,6 +603,21 @@ function MisPagosContent() {
       );
       return;
     }
+
+    // Push sin decidir ⇒ ofrece activarlo antes de enviar (el pago nunca se bloquea).
+    if (debePedirActivacion(await calcularEstadoPush())) {
+      setShowModalPush(true);
+      return;
+    }
+    await procesarPago();
+  };
+
+  const handleSubmitPago = (e: React.FormEvent) => {
+    e.preventDefault();
+    void ejecutarPago();
+  };
+
+  const procesarPago = async () => {
 
     // Validaciones de los 3 campos (monto ya validado arriba) ANTES de confirmar.
     const esBs = formData.metodo_pago === "bs";
@@ -752,7 +773,7 @@ function MisPagosContent() {
           amount_bs: montoBsNum,
           bank: bancoNormalizado,
           reference_number: formData.reference_number || undefined,
-          comprobante: null,
+          comprobante,
           payment_note: paymentNote,
           paid_at: formData.fecha_pago,
         });
@@ -793,6 +814,7 @@ function MisPagosContent() {
         "success"
       );
       setFormData(formDataInicial());
+      setComprobante(null);
       setSubmitted(false);
       await fetchMisPagosData();
       await reloadPendientes();
@@ -2038,6 +2060,12 @@ function MisPagosContent() {
                       </div>
                     </div>
                     <p className="text-[11px] text-gym-muted">{messages.bolivares.prefillEditable}</p>
+                    <ComprobanteInput
+                      file={comprobante}
+                      onSelect={setComprobante}
+                      label={messages.bolivares.comprobanteLabel}
+                      textoVacio={messages.bolivares.adjuntarImagenPdf}
+                    />
                   </div>
                 )}
 
@@ -2302,7 +2330,8 @@ function MisPagosContent() {
       <ModalLecturaComprobante
         isOpen={showLecturaImagen}
         onClose={() => setShowLecturaImagen(false)}
-        onApply={(datos) => {
+        onApply={(datos, file) => {
+          if (file) setComprobante(file);
           setFormData((prev) => ({
             ...prev,
             amount_bs: datos.amount_bs > 0 ? String(datos.amount_bs) : prev.amount_bs,
@@ -2528,6 +2557,15 @@ function MisPagosContent() {
             <Plus className="w-6 h-6" />
           </button>
       )}
+
+      <ModalActivarPush
+        isOpen={showModalPush}
+        onCerrar={() => setShowModalPush(false)}
+        onContinuar={() => {
+          setShowModalPush(false);
+          void procesarPago();
+        }}
+      />
     </>
   );
 }

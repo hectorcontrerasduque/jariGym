@@ -17,8 +17,9 @@ import { comprimirImagen } from "./comprimir-imagen";
  *    `comprobantes/payments/<payment_id>/<bill_code|payment_id>.<ext>`.
  * 2. Conciliar (super_admin): marca reconciled. No aprueba por sí solo.
  * 3. Aprobar: solo si cada grupo (mes,año,tipo) está cubierto por montos reconciliados.
- * 4. Borrado: al rechazar/eliminar se borra la imagen; aprobados/pendientes
- *    caducan a los 2 meses (cleanup en cron).
+ * 4. Borrado: rechazado/eliminado → borrado inmediato. Aprobados/pendientes →
+ *    rotación mes1/mes2/mes3; al cargar una imagen se verifica y se elimina la
+ *    carpeta completa vencida (sin cron).
  */
 
 const BUCKET = "comprobantes";
@@ -289,19 +290,22 @@ export class BolivaresService {
 
   /**
    * Sube la imagen del comprobante en
-   * `payments/<payment_id>/<codigoPago>.<ext>`, comprimida (JPEG ligero).
+   * `payments/YYYY-MM/<payment_id>/<codigoPago>.<ext>`, comprimida (JPEG ligero).
    * `codigoPago` enlaza la imagen con el pago (bill_code o payment_id).
+   * Antes de subir, ejecuta rotación de retención (sin cron, best-effort).
    */
   private async subirComprobante(
     paymentId: string,
     file: File,
     codigoPago: string
   ): Promise<{ path: string; nombre: string }> {
+    await this.rotarImagenesVencidas().catch(() => {});
     const comprimido = await comprimirImagen(file);
     const ext = EXT_DE(comprimido);
     const codigo = nombreSeguro(codigoPago) || paymentId;
     const nombre = `${codigo}.${ext}`;
-    const path = `${CARPETA_PAGOS}/${paymentId}/${nombre}`;
+    const mes = mesBucket(new Date());
+    const path = `${CARPETA_PAGOS}/${mes}/${paymentId}/${nombre}`;
     const { error } = await this.supabase.storage
       .from(BUCKET)
       .upload(path, comprimido, { upsert: true, contentType: comprimido.type || undefined });
@@ -579,6 +583,77 @@ export class BolivaresService {
   }
 
   /**
+   * Rotación mes1/mes2/mes3 (sin cron): al intentar guardar una imagen se
+   * verifica la antigüedad. Nuevas subidas van a `payments/YYYY-MM/<payment_id>/`;
+   * carpetas de mes >3 meses se eliminan completas. Para la estructura legacy
+   * `payments/<payment_id>/`, se borra por antigüedad/estado del pago.
+   * Best-effort, acotado.
+   */
+  async rotarImagenesVencidas(limite = 30): Promise<number> {
+    const { data: carpetas, error } = await this.supabase.storage
+      .from(BUCKET)
+      .list(CARPETA_PAGOS, { limit: limite });
+    if (error || !carpetas?.length) return 0;
+
+    const corte = new Date();
+    corte.setMonth(corte.getMonth() - 3);
+    const corteMes = mesBucket(corte);
+    let borrados = 0;
+
+    for (const item of carpetas) {
+      if (item.id !== null && item.id !== undefined) continue;
+      const nombre = item.name;
+
+      if (/^\d{4}-\d{2}$/.test(nombre)) {
+        if (nombre < corteMes) {
+          borrados += await this.borrarCarpetaRecursiva(`${CARPETA_PAGOS}/${nombre}`);
+        }
+        continue;
+      }
+
+      // Legacy: payments/<payment_id>/...
+      if (!/^[0-9a-f-]{36}$/i.test(nombre)) continue;
+      const paymentId = nombre;
+      const { data: pago } = await this.supabase
+        .from("payments")
+        .select("id, status, created_at")
+        .eq("id", paymentId)
+        .maybeSingle();
+
+      const debeBorrar =
+        !pago ||
+        pago.status === "rechazado" ||
+        ((pago.status === "aprobado" || pago.status === "pendiente") &&
+          new Date(pago.created_at) < corte);
+
+      if (!debeBorrar) continue;
+      borrados += await this.borrarCarpetaRecursiva(`${CARPETA_PAGOS}/${paymentId}`);
+    }
+    return borrados;
+  }
+
+  /** Borra recursivamente todos los objetos bajo un prefijo. */
+  private async borrarCarpetaRecursiva(prefijo: string): Promise<number> {
+    const { data: items } = await this.supabase.storage.from(BUCKET).list(prefijo, { limit: 100 });
+    if (!items?.length) return 0;
+    let borrados = 0;
+    const archivos: string[] = [];
+    for (const item of items) {
+      const ruta = `${prefijo}/${item.name}`;
+      if (item.id === null || item.id === undefined) {
+        borrados += await this.borrarCarpetaRecursiva(ruta);
+      } else {
+        archivos.push(ruta);
+      }
+    }
+    if (archivos.length) {
+      await this.borrarImagenes(archivos);
+      borrados += archivos.length;
+    }
+    return borrados;
+  }
+
+  /**
    * Limpia imágenes huérfanas: archivos bajo `payments/` cuyo payment_id no
    * existe en payment_bolivares (pago borrado sin limpieza, subida a medias).
    * Best-effort, acotado a `limite` carpetas por llamada para no ser lento.
@@ -640,6 +715,13 @@ function rutaDeUrl(valor: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** Bucket mensual YYYY-MM para rotación. */
+function mesBucket(fecha: Date): string {
+  const y = fecha.getUTCFullYear();
+  const m = String(fecha.getUTCMonth() + 1).padStart(2, "0");
+  return `${y}-${m}`;
 }
 
 /** Extensión segura del archivo (jpg por defecto). */

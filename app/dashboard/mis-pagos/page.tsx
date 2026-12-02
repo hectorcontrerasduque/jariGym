@@ -2060,12 +2060,14 @@ function MisPagosContent() {
                       </div>
                     </div>
                     <p className="text-[11px] text-gym-muted">{messages.bolivares.prefillEditable}</p>
-                    <ComprobanteInput
-                      file={comprobante}
-                      onSelect={setComprobante}
-                      label={messages.bolivares.comprobanteLabel}
-                      textoVacio={messages.bolivares.adjuntarImagenPdf}
-                    />
+                    {comprobante && (
+                      <ComprobanteInput
+                        file={comprobante}
+                        onSelect={setComprobante}
+                        label={messages.bolivares.comprobanteLabel}
+                        textoVacio={messages.bolivares.adjuntarImagenPdf}
+                      />
+                    )}
                   </div>
                 )}
 

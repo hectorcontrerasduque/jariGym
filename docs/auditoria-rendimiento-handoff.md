@@ -13,7 +13,7 @@
 | 5 | Paginación server-side en listado de Pagos | ✅ completado |
 | 6 | Storage — comprimir logo/comprobante + delete ext | ✅ completado |
 | 7 | `/api/health` anti-pausa 7 días | ✅ completado |
-| 8 | `next/image` cuota (opcional) | ⏳ pendiente |
+| 8 | `next/image` cuota (opcional) | ✅ completado |
 
 ## Lote 1 — completado (2026-12-10)
 
@@ -218,12 +218,11 @@ La dev tiene solo 3 pagos / 2 perfiles: la mejora es de **plan** (InitPlan + ín
 
 ---
 
-## Lote 8 — pendiente: `next/image` (opcional)
+## Lote 8 ✅ — `next/image` del logo (2026-12-11)
 
-- Logo en `sidebar.tsx:148`, `login`, `configuracion:319` usa `next/image` con URLs Supabase → cuota 1.000 opt/mes.
-- `configuracion/page.tsx:239` agrega `?t=${Date.now()}` → cada subida regenera fuente optimizada.
-- Opción: `unoptimized` para logo (se muestra a 80px) o quitar `?t=` del src.
-**Riesgo**: bajo.
+- Los **7 usos** del logo con `next/image` ahora llevan `unoptimized`: `login` ×3, `reset-password` ×2, `sidebar` ×1 y `configuracion` ×1. Se muestran a 16–80px → la optimización no aporta y consumía la cuota de 1.000 imágenes/mes de Vercel Hobby.
+- Se mantiene el `?t=${Date.now()}` del logo (frescura tras re-subir): al no optimizarse, el navegador pide la URL tal cual.
+- **Verificación**: `lint` ✅ · `typecheck` 0 errores ✅ · `test` 51 archivos / 737 tests ✅ · `next build` ✅.
 
 ---
 

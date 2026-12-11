@@ -383,6 +383,7 @@ function LoginForm() {
                 height={64}
                 className="w-full h-full object-cover"
                 loading="lazy"
+                unoptimized
               />
             ) : (
               <Dumbbell className="w-8 h-8 text-gym-primary" />
@@ -465,6 +466,7 @@ function LoginForm() {
                 height={48}
                 className="w-full h-full object-cover"
                 loading="lazy"
+                unoptimized
               />
             ) : (
               <Dumbbell className="w-6 h-6 text-gym-primary" />
@@ -551,6 +553,7 @@ function LoginForm() {
                   height={48}
                   className="w-full h-full object-cover"
                   loading="lazy"
+                  unoptimized
                 />
               ) : (
                 <Dumbbell className="w-6 h-6 text-gym-secondary" />

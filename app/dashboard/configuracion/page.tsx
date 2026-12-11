@@ -340,7 +340,7 @@ export default function ConfiguracionPage() {
                     title={messages.configuracion.verLogoGrande}
                     className="w-full h-full cursor-zoom-in"
                   >
-                    <Image src={config.logo_url} alt="Logo" width={80} height={80} className="w-full h-full object-cover" />
+                    <Image src={config.logo_url} alt="Logo" width={80} height={80} className="w-full h-full object-cover" unoptimized />
                   </button>
                 ) : (
                   <Dumbbell className="w-8 h-8 text-gym-muted" />

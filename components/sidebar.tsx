@@ -153,6 +153,7 @@ export function Sidebar() {
                   height={16}
                   className="w-full h-full object-cover"
                   loading="lazy"
+                  unoptimized
                 />
               ) : (
                 <Dumbbell className={cn("w-6 h-6", isSuperAdmin ? "text-yellow-400" : "text-gym-primary")} />

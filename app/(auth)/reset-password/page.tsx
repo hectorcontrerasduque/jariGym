@@ -106,6 +106,7 @@ const [password, setPassword] = useState("");
                 height={16}
                 className="w-full h-full object-cover"
                 loading="lazy"
+                unoptimized
               />
             ) : (
                 <Dumbbell className="w-8 h-8 text-gym-primary" />
@@ -186,6 +187,7 @@ const [password, setPassword] = useState("");
                 height={16}
                 className="w-full h-full object-cover"
                 loading="lazy"
+                unoptimized
               />
             ) : (
               <Dumbbell className="w-8 h-8 text-gym-primary" />

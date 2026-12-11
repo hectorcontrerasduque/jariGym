@@ -46,17 +46,12 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: profileError.message }, { status: 400 });
     }
 
-    // 2. Actualizar auth.users: ban/unban
-    if (activar) {
-      // Desbanear usuario
-      await serviceSupabase.auth.admin.updateUserById(user_id, {
-        ban_duration: "none",
-      });
-    } else {
-      // Banear usuario (100 años = aproximadamente siempre)
-      await serviceSupabase.auth.admin.updateUserById(user_id, {
-        ban_duration: "52560000",
-      });
+    // 2. Actualizar auth.users: ban/unban ("876000h" = 100 años; Go duration con unidad)
+    const { error: authError } = await serviceSupabase.auth.admin.updateUserById(user_id, {
+      ban_duration: activar ? "none" : "876000h",
+    });
+    if (authError) {
+      return NextResponse.json({ error: authError.message }, { status: 500 });
     }
 
     return NextResponse.json({ profile: profileData });

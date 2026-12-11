@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useState, useCallback, useMemo, Suspense } from "react";
+import { useEffect, useState, useCallback, useMemo, useRef, Suspense } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Modal } from "@/components/ui/modal";
-import { pagosService } from "@/lib/features/pagos/service";
+import { pagosService, STATS_VACIOS, type StatsPagos } from "@/lib/features/pagos/service";
 import { bolivaresService } from "@/lib/features/pagos/bolivares.service";
 import { miembrosService } from "@/lib/services/miembros/miembros.service";
 import { formatCurrency, getMonthName } from "@/lib/utils";
@@ -64,6 +64,8 @@ function PagosContent() {
   const searchParams = useSearchParams();
   const memberFromUrl = searchParams.get("member") || "";
   const [pagos, setPagos] = useState<Payment[]>([]);
+  const [totalPagos, setTotalPagos] = useState(0);
+  const [stats, setStats] = useState<StatsPagos>(STATS_VACIOS);
   const [filtro, setFiltro] = useState<string>("todos");
   const [loading, setLoading] = useState(true);
   const [selectedPago, setSelectedPago] = useState<Payment | null>(null);
@@ -82,34 +84,95 @@ function PagosContent() {
   const [imagenExpandida, setImagenExpandida] = useState(false);
   const [conciliando, setConciliando] = useState(false);
 
-  const fetchAllData = useCallback(async () => {
+  // ── Filtros → server (antes se aplicaban en memoria sobre el set completo) ─
+  const mesFiltro = mesSeleccionado === 0 ? undefined : mesSeleccionado;
+  const estadoFiltro = filtro === "todos" ? undefined : filtro === "rechazados" ? "rechazado" : filtro;
+  const userIdFiltro = miembroSeleccionado || undefined;
+  const userIdsBusqueda = useMemo(() => {
+    if (!busquedaMiembro) return undefined;
+    const q = busquedaMiembro.toLowerCase();
+    return miembros
+      .filter((m) => m.full_name.toLowerCase().includes(q) || (m.email && m.email.toLowerCase().includes(q)))
+      .map((m) => m.id);
+  }, [busquedaMiembro, miembros]);
+
+  /** Cambia solo cuando cambian los filtros (no la página) → decide si refrescar stats. */
+  const statsKey = `${anioSeleccionado}|${mesFiltro ?? ""}|${estadoFiltro ?? ""}|${userIdFiltro ?? ""}|${(userIdsBusqueda ?? []).join(",")}`;
+  const statsKeyRef = useRef("");
+
+  /** Años y miembros: solo se refetchean al cambiar de año (como antes). */
+  const fetchBase = useCallback(async () => {
     return await Promise.allSettled([
-      pagosService.listarPagos(undefined, anioSeleccionado, mesSeleccionado === 0 ? undefined : mesSeleccionado),
       pagosService.aniosConPagos(),
       miembrosService.listarMiembros(),
     ]);
-  }, [anioSeleccionado, mesSeleccionado]);
+  }, []);
+
+  /** Página visible; las stats solo cuando cambian los filtros (no la página). */
+  const fetchPagos = useCallback((conStats: boolean) => {
+    return Promise.allSettled([
+      pagosService.listarPagos(estadoFiltro, anioSeleccionado, mesFiltro, undefined, {
+        page: pagination.page,
+        pageSize: pagination.pageSize,
+        userId: userIdFiltro,
+        userIds: userIdsBusqueda,
+      }),
+      conStats
+        ? pagosService.statsPagos(estadoFiltro, anioSeleccionado, mesFiltro, undefined, {
+            userId: userIdFiltro,
+            userIds: userIdsBusqueda,
+          })
+        : Promise.resolve(null),
+    ]);
+  }, [estadoFiltro, anioSeleccionado, mesFiltro, pagination.page, pagination.pageSize, userIdFiltro, userIdsBusqueda]);
 
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
-      setLoading(true);
       try {
-        const [pagosResult, aniosResult, miembrosResult] = await fetchAllData();
-        if (!cancelled) {
-          if (pagosResult.status === "fulfilled") setPagos(pagosResult.value);
-          if (aniosResult.status === "fulfilled") {
-            setAnios(aniosResult.value);
-            if (aniosResult.value.length > 0 && !aniosResult.value.includes(anioSeleccionado)) {
-              setAnioSeleccionado(aniosResult.value[0]);
-            }
+        const [aniosResult, miembrosResult] = await fetchBase();
+        if (cancelled) return;
+        if (aniosResult.status === "fulfilled") {
+          setAnios(aniosResult.value);
+          if (aniosResult.value.length > 0 && !aniosResult.value.includes(anioSeleccionado)) {
+            setAnioSeleccionado(aniosResult.value[0]);
           }
-          if (miembrosResult.status === "fulfilled") {
-            setMiembros(miembrosResult.value);
-            if (memberFromUrl && !busquedaMiembro) {
-              const miembro = miembrosResult.value.find((m) => m.id === memberFromUrl);
-              if (miembro) setBusquedaMiembro(miembro.full_name);
-            }
+        }
+        if (miembrosResult.status === "fulfilled") {
+          setMiembros(miembrosResult.value);
+          if (memberFromUrl && !busquedaMiembro) {
+            const miembro = miembrosResult.value.find((m) => m.id === memberFromUrl);
+            if (miembro) setBusquedaMiembro(miembro.full_name);
+          }
+        }
+      } catch {
+        if (!cancelled) {
+          showToast(messages.toast.errorCargaDatos, "error");
+        }
+      }
+    };
+    load();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fetchBase, anioSeleccionado]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      const conStats = statsKeyRef.current !== statsKey;
+      // El loader solo cubre cambios de filtro: cambiar de página actualiza en sitio.
+      if (conStats) setLoading(true);
+      try {
+        const [pagosResult, statsResult] = await fetchPagos(conStats);
+        if (!cancelled) {
+          if (pagosResult.status === "fulfilled") {
+            setPagos(pagosResult.value.pagos);
+            setTotalPagos(pagosResult.value.total);
+          }
+          if (conStats) {
+            statsKeyRef.current = statsKey;
+            if (statsResult.status === "fulfilled" && statsResult.value) setStats(statsResult.value);
+            else setStats(STATS_VACIOS);
           }
         }
       } catch {
@@ -117,24 +180,32 @@ function PagosContent() {
           showToast(messages.toast.errorCargaDatos, "error");
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled && conStats) setLoading(false);
       }
     };
     load();
     return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fetchAllData, anioSeleccionado]);
+  }, [fetchPagos, statsKey]);
 
+  // Los filtros vuelven a la página 1 (antes solo filtro/búsqueda: cambiar de
+  // año estando en la página 5 dejaba una página vacía).
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { pagination.resetPage(); }, [filtro, busquedaMiembro]);
+  useEffect(() => { pagination.resetPage(); }, [filtro, busquedaMiembro, anioSeleccionado, mesSeleccionado]);
 
   const loadData = async () => {
     setLoading(true);
     try {
-      const [pagosResult, aniosResult, miembrosResult] = await fetchAllData();
-      if (pagosResult.status === "fulfilled") setPagos(pagosResult.value);
+      const [base, pagosConStats] = await Promise.all([fetchBase(), fetchPagos(true)]);
+      const [aniosResult, miembrosResult] = base;
+      const [pagosResult, statsResult] = pagosConStats;
+      if (pagosResult.status === "fulfilled") {
+        setPagos(pagosResult.value.pagos);
+        setTotalPagos(pagosResult.value.total);
+      }
       if (aniosResult.status === "fulfilled") setAnios(aniosResult.value);
       if (miembrosResult.status === "fulfilled") setMiembros(miembrosResult.value);
+      if (statsResult.status === "fulfilled" && statsResult.value) setStats(statsResult.value);
+      statsKeyRef.current = statsKey;
     } catch {
       showToast(messages.toast.errorCargaDatos, "error");
     } finally {
@@ -237,42 +308,13 @@ function PagosContent() {
     return () => { cancelado = true; };
   }, [modalOpen, selectedPago]);
 
-  const pagosFiltrados = useMemo(() => {
-    let result = filtro === "todos"
-      ? pagos
-      : filtro === "rechazados"
-      ? pagos.filter((p) => p.status === "rechazado")
-      : pagos.filter((p) => p.status === filtro);
-    if (busquedaMiembro) {
-      const q = busquedaMiembro.toLowerCase();
-      const matchedMiembroIds = miembros
-        .filter((m) => m.full_name.toLowerCase().includes(q) || (m.email && m.email.toLowerCase().includes(q)))
-        .map((m) => m.id);
-      result = result.filter((p) => matchedMiembroIds.includes(p.user_id));
-    }
-    if (miembroSeleccionado) {
-      result = result.filter((p) => p.user_id === miembroSeleccionado);
-    }
-    return result;
-  }, [pagos, filtro, busquedaMiembro, miembroSeleccionado, miembros]);
-
-  const pagosPaginados = useMemo(() => {
-    const start = (pagination.page - 1) * pagination.pageSize;
-    return pagosFiltrados.slice(start, start + pagination.pageSize);
-  }, [pagosFiltrados, pagination.page, pagination.pageSize]);
-
   useEffect(() => {
-    pagination.setTotalItems(pagosFiltrados.length);
+    pagination.setTotalItems(totalPagos);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pagosFiltrados.length]);
+  }, [totalPagos]);
 
   const selectedMiembroData = miembros.find((m) => m.id === miembroSeleccionado);
   const isActive = selectedMiembroData?.activo !== false;
-
-  const aprobados = pagosFiltrados.filter((p) => p.status === "aprobado");
-  const pendientes = pagosFiltrados.filter((p) => p.status === "pendiente");
-  const montoAprobado = aprobados.reduce((sum, p) => sum + getTotalMonto(p), 0);
-  const montoPendiente = pendientes.reduce((sum, p) => sum + getTotalMonto(p), 0);
 
   const getNombreMiembro = (pago: Payment): string => {
     if (pago.profile?.full_name) return pago.profile.full_name;
@@ -370,7 +412,7 @@ function PagosContent() {
             className="px-2 sm:px-4 py-1 sm:py-2 text-[10px] sm:text-sm whitespace-nowrap"
           >
             {f.label}
-            {f.key === "pendiente" && pendientes.length > 0 && ` (${pendientes.length})`}
+            {f.key === "pendiente" && stats.pendientes > 0 && ` (${stats.pendientes})`}
           </Button>
         ))}
       </div>
@@ -381,21 +423,21 @@ function PagosContent() {
           <Card className="neon-card">
             <CardContent className="p-3 text-center">
               <CheckCircle className="w-4 h-4 text-gym-success mx-auto mb-1" />
-              <p className="text-lg font-bold text-gym-success">{formatCurrency(montoAprobado)}</p>
+              <p className="text-lg font-bold text-gym-success">{formatCurrency(stats.montoAprobado)}</p>
               <p className="text-xs text-gym-muted">Aprobado</p>
             </CardContent>
           </Card>
           <Card className="neon-card">
             <CardContent className="p-3 text-center">
               <Clock className="w-4 h-4 text-gym-warning mx-auto mb-1" />
-              <p className="text-lg font-bold text-gym-warning">{formatCurrency(montoPendiente)}</p>
+              <p className="text-lg font-bold text-gym-warning">{formatCurrency(stats.montoPendiente)}</p>
               <p className="text-xs text-gym-muted">Pendiente</p>
             </CardContent>
           </Card>
           <Card className="neon-card">
             <CardContent className="p-3 text-center">
               <CreditCard className="w-4 h-4 text-gym-primary mx-auto mb-1" />
-              <p className="text-lg font-bold text-gym-text">{formatCurrency(montoAprobado + montoPendiente)}</p>
+              <p className="text-lg font-bold text-gym-text">{formatCurrency(stats.montoAprobado + stats.montoPendiente)}</p>
               <p className="text-xs text-gym-muted">Total</p>
             </CardContent>
           </Card>
@@ -410,18 +452,18 @@ function PagosContent() {
               <CreditCard className="w-5 h-5 text-gym-primary" />
               {busquedaMiembro ? `Pagos filtrados` : "Todos los Pagos"}
             </div>
-            <span className="text-sm font-normal text-gym-muted">{pagosFiltrados.length} pago(s)</span>
+            <span className="text-sm font-normal text-gym-muted">{totalPagos} pago(s)</span>
           </CardTitle>
         </CardHeader>
         <CardContent>
-          {pagosFiltrados.length === 0 ? (
+          {totalPagos === 0 ? (
             <div className="text-center py-12">
               <CreditCard className="w-12 h-12 text-gym-muted mx-auto mb-3" />
               <p className="text-gym-muted">No hay pagos registrados</p>
             </div>
           ) : (
             <div className="space-y-2">
-              {pagosPaginados.map((pago) => (
+              {pagos.map((pago) => (
                 <div
                   key={pago.id}
                   className="p-3 bg-gym-bg rounded-xl hover:bg-gym-surface transition-colors"

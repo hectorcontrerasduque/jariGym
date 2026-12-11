@@ -37,6 +37,39 @@ export interface CreatePaymentInput {
   detalles: PaymentDetailInput[];
 }
 
+/** Filtros de dominio compartidos por listarPagos y statsPagos. */
+export interface FiltrosPagos {
+  estado?: string;
+  anio?: number;
+  mes?: number;
+  userId?: string;
+  userIds?: string[];
+}
+
+/** Paginación server-side: page/pageSize aplican .range() en la DB. */
+export interface OpcionesListarPagos {
+  page?: number;
+  pageSize?: number;
+  userId?: string;
+  userIds?: string[];
+}
+
+export interface ResultadoListarPagos {
+  pagos: Pago[];
+  /** Nº de pagos que cumplen los filtros (count=exact), no el tamaño de la página. */
+  total: number;
+}
+
+/** Agregados del conjunto filtrado completo (no de la página visible). */
+export interface StatsPagos {
+  /** Nº de pagos con status=pendiente en el conjunto filtrado. */
+  pendientes: number;
+  montoAprobado: number;
+  montoPendiente: number;
+}
+
+export const STATS_VACIOS: StatsPagos = { pendientes: 0, montoAprobado: 0, montoPendiente: 0 };
+
 type SupabaseLike = ReturnType<typeof createClient>;
 
 /**
@@ -391,13 +424,32 @@ export class PagosService {
     return detError ? "" : nuevoPago.id;
   }
 
-  async listarPagos(estado?: string, anio?: number, mes?: number, supabaseClient?: ReturnType<typeof createClient>): Promise<Pago[]> {
+  /**
+   * Lista pagos con filtros y (opcional) paginación server-side.
+   *
+   * El `!inner` de payment_detail genera `INNER JOIN LATERAL (json_agg(...))` en
+   * PostgREST: una fila por pago, con `LIMIT/OFFSET` y `count=exact` sobre la
+   * cabecera. Por eso `.range()` pagina pagos (no filas de detalle) y `total`
+   * es el nº de pagos que cumplen los filtros.
+   */
+  async listarPagos(
+    estado?: string,
+    anio?: number,
+    mes?: number,
+    supabaseClient?: ReturnType<typeof createClient>,
+    opciones?: OpcionesListarPagos
+  ): Promise<ResultadoListarPagos> {
     const supabase = supabaseClient || this.supabase;
+    const vacio: ResultadoListarPagos = { pagos: [], total: 0 };
+
+    // Búsqueda de miembro sin coincidencias → conjunto vacío (evita .in("user_id", [])).
+    if (opciones?.userIds && opciones.userIds.length === 0) return vacio;
 
     let query = supabase
       .from("payments")
-      .select(`${PAYMENTS_COLUMNS}, detail:payment_detail!inner(${PAYMENT_DETAIL_COLUMNS})`)
-      .order("created_at", { ascending: false });
+      .select(`${PAYMENTS_COLUMNS}, detail:payment_detail!inner(${PAYMENT_DETAIL_COLUMNS})`, { count: "exact" })
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false });
 
     if (estado) {
       query = query.eq("status", estado);
@@ -408,8 +460,20 @@ export class PagosService {
     if (mes) {
       query = query.eq("detail.month_number", mes);
     }
+    if (opciones?.userId) {
+      query = query.eq("user_id", opciones.userId);
+    }
+    if (opciones?.userIds) {
+      query = query.in("user_id", opciones.userIds);
+    }
 
-    const { data, error } = await query;
+    const paginado = opciones?.page !== undefined && opciones?.pageSize !== undefined;
+    if (paginado) {
+      const desde = (opciones.page! - 1) * opciones.pageSize!;
+      query = query.range(desde, desde + opciones.pageSize! - 1);
+    }
+
+    const { data, error, count } = await query;
     if (error) throw error;
 
     const pagosMap = new Map<string, Pago>();
@@ -437,11 +501,71 @@ export class PagosService {
       }
     }
 
-    return pagos;
+    return { pagos, total: count ?? pagos.length };
+  }
+
+  /**
+   * Agregados del conjunto filtrado COMPLETO (no de la página visible):
+   * montos por status y nº de pagos pendientes.
+   *
+   * Se calcula sobre payment_detail porque los montos viven ahí; la
+   * multiplicación de filas no afecta porque es una suma, y los pagos se
+   * cuentan por id distinto.
+   */
+  async statsPagos(
+    estado?: string,
+    anio?: number,
+    mes?: number,
+    supabaseClient?: ReturnType<typeof createClient>,
+    opciones?: { userId?: string; userIds?: string[] }
+  ): Promise<StatsPagos> {
+    const supabase = supabaseClient || this.supabase;
+    if (opciones?.userIds && opciones.userIds.length === 0) return { ...STATS_VACIOS };
+
+    let query = supabase
+      .from("payment_detail")
+      .select(`payment_amount, payments!inner(id, status, user_id)`);
+
+    if (estado) {
+      query = query.eq("payments.status", estado);
+    }
+    if (anio) {
+      query = query.eq("year_number", anio);
+    }
+    if (mes) {
+      query = query.eq("month_number", mes);
+    }
+    if (opciones?.userId) {
+      query = query.eq("payments.user_id", opciones.userId);
+    }
+    if (opciones?.userIds) {
+      query = query.in("payments.user_id", opciones.userIds);
+    }
+
+    const { data, error } = await query;
+    if (error) throw error;
+
+    let montoAprobado = 0;
+    let montoPendiente = 0;
+    const pendientesIds = new Set<string>();
+    for (const row of data || []) {
+      const cabecera = Array.isArray(row.payments) ? row.payments[0] : row.payments;
+      const status = cabecera?.status;
+      const monto = row.payment_amount ?? 0;
+      if (status === "aprobado") {
+        montoAprobado += monto;
+      } else if (status === "pendiente") {
+        montoPendiente += monto;
+        if (cabecera?.id) pendientesIds.add(cabecera.id);
+      }
+    }
+
+    return { pendientes: pendientesIds.size, montoAprobado, montoPendiente };
   }
 
   async pagosPendientes(supabaseClient?: ReturnType<typeof createClient>): Promise<Pago[]> {
-    return this.listarPagos("pendiente", undefined, undefined, supabaseClient);
+    const { pagos } = await this.listarPagos("pendiente", undefined, undefined, supabaseClient);
+    return pagos;
   }
 
   async mesesPendientes(

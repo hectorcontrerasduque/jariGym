@@ -10,7 +10,7 @@
 | 2 | Caché `/api/config/public` | ✅ completado |
 | 3 | RLS `(select get_user_role())` + índices | ✅ completado (dev; prod/ jarigym pendientes de aplicar) |
 | 4 | Columnas explícitas (`select("*")` → listas) | ✅ completado |
-| 5 | Paginación server-side en listado de Pagos | ⏳ pendiente |
+| 5 | Paginación server-side en listado de Pagos | ✅ completado |
 | 6 | Storage — comprimir logo/comprobante + delete ext | ⏳ pendiente |
 | 7 | `/api/health` anti-pausa 7 días | ⏳ pendiente |
 | 8 | `next/image` cuota (opcional) | ⏳ pendiente |
@@ -151,12 +151,31 @@ La dev tiene solo 3 pagos / 2 perfiles: la mejora es de **plan** (InitPlan + ín
 
 ---
 
-## Lote 5 — pendiente: Paginación de Pagos
+## Lote 5 ✅ — Paginación server-side de Pagos (2026-12-11)
 
-**Archivo**: `lib/features/pagos/service.ts:396-411` (`listarPagos`) + `app/dashboard/pagos/page.tsx:87`.
-**Problema**: sin `.range()` ni límite; `select("*")` + `!inner` de todos los pagos del año. `usePagination(25)` es solo cliente.
-**Cambio**: cablear paginación existente al server con `.range()` manteniendo filtros año/mes/estado.
-**Riesgo**: **medio** (cambia semántica de UI — verificar conteo con filtros).
+**Archivos**: `lib/features/pagos/service.ts`, `app/dashboard/pagos/page.tsx`, nuevo `__tests__/pagos-listar-stats.test.ts` (11 tests).
+
+**Diseño (validado contra la DB real, sin migración ni ruta nueva)**:
+- `listarPagos(estado?, anio?, mes?, client?, {page,pageSize,userId,userIds}) → {pagos,total}`: `.select(..., {count:"exact"})` + `.order("created_at",desc)` + `.order("id",desc)` + `.range(from,to)`.
+- **Por qué funciona sin paso de ids**: `pg_stat_statements` en jarigym-dev muestra que PostgREST, con `detail:payment_detail!inner(...)` y filtro `detail.year_number`, genera `INNER JOIN LATERAL (SELECT json_agg(...))` + `LIMIT/OFFSET` **sobre la cabecera** y `$n::bigint AS total_result_set` → `.range()` pagina **pagos** (no filas de detalle) y `count:"exact"` cuenta **pagos** ✓.
+- `statsPagos(estado?, anio?, mes?, client?, {userId,userIds}) → {pendientes,montoAprobado,montoPendiente}`: suma `payment_amount` por `payments.status` y `count(distinct id)` de pendientes, sobre el conjunto **filtrado completo** (no la página) → tarjetas Aprobado/Pendiente/Total y el badge `(${stats.pendientes})` del filtro "Pendiente".
+- Tipos nuevos: `FiltrosPagos`, `OpcionesListarPagos`, `ResultadoListarPagos`, `StatsPagos`, `STATS_VACIOS`. `pagosPendientes()` adaptado a destructurar `{pagos}`.
+
+**Página**:
+- Filtros → server: `estadoFiltro` (`"rechazados"`→`"rechazado"`), `mesFiltro`, `userIdFiltro` (`miembroSeleccionado`), `userIdsBusqueda` (fuzzy sobre `miembros`: nombre o email). Sin coincidencias → short-circuit `{pagos:[],total:0}` (evita `.in("user_id", [])`).
+- `resetPage()` ampliado con `anioSeleccionado` y `mesSeleccionado` (antes cambiar de año en la página 5 dejaba una página vacía).
+- Dos efectos: `fetchBase` (años + miembros, solo al cambiar de año) y `fetchPagos` (página + stats) → cambiar de página = 1 request, sin loader; el loader solo cubre cambios de filtro (`statsKey` + `statsKeyRef` decide si refrescar stats).
+- Se eliminaron `pagosFiltrados`, `pagosPaginados`, `aprobados`, `pendientes`, `montoAprobado`, `montoPendiente`; `setTotalItems(totalPagos)` y `{pagos.map(...)}`.
+
+**Descartados (con medición)**:
+- `.in("id", [...ids])` (2 pasos): 150 ids = 5.6KB OK, 400 ids = overflow de headers de node, 846 ids = HTTP 400 del servidor.
+- Filtrar pagos por `created_at` en vez de `detail.*`: mismatch con `year_number` en 4 filas/3 pagos y con `month_number` en 738 filas.
+- Migración / ruta `/api/pagos`: no hizo falta.
+
+**Datos medidos (jarigym-dev)**: 737 pagos, 850 filas `payment_detail`, **0 pagos sin detalle**, máx 8 filas por pago (846 filas en 2026). crossgym-prod: 0 pagos.
+
+**Verificación**: `lint` ✅ · `typecheck` 0 errores ✅ · `test` 50 archivos / 730 tests ✅ · `next build` ✅.
+> Pendiente: prueba manual de la UI (no hay credenciales locales; el signup de un usuario de prueba en jarigym-dev fue bloqueado por rate-limit de email). Ojo: en local `/api/config/public` sigue devolviendo `config: null` (ver nota del lote 4).
 
 ---
 

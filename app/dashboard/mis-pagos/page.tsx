@@ -21,9 +21,10 @@ import type { MesConCobertura } from "@/lib/features/pagos/domain/types";
 import { parseNumero } from "@/lib/features/pagos/ocr";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency, formatDate, getMonthName, getDiaCobro } from "@/lib/utils";
-import { CreditCard, CheckCircle, Clock, Calendar, Eye, Trash2, FileText, Plus, Search, Gift, AlertTriangle, ChevronDown, ChevronRight, X, Save, Phone, Mail, MapPin, XCircle, BellRing, Landmark, Upload } from "lucide-react";
+import { CreditCard, CheckCircle, Clock, Calendar, Eye, Trash2, FileText, Plus, Search, Gift, AlertTriangle, ChevronDown, ChevronRight, X, Save, Phone, Mail, MapPin, XCircle, BellRing, Landmark, Upload, ArrowRight } from "lucide-react";
 import { showToast } from "@/components/ui/toast";
 import { confirmar } from "@/components/ui/confirm";
+import Link from "next/link";
 import { Modal } from "@/components/ui/modal";
 import { messages } from "@/lib/messages";
 import { Avatar } from "@/components/ui/avatar";
@@ -1254,6 +1255,24 @@ function MisPagosContent() {
               )}
             </div>
           </div>
+
+          {/* CTA Pagar */}
+          <Link
+            href="/dashboard/reportar-pago"
+            className="group relative flex items-center justify-between gap-3 overflow-hidden rounded-2xl border border-gym-primary/40 bg-gradient-to-r from-gym-primary via-gym-secondary to-gym-primary animate-gradientShift px-5 py-4 shadow-[0_0_25px_rgba(56,189,248,0.35)] transition-transform duration-200 hover:scale-[1.01] active:scale-[0.99]"
+          >
+            <span className="pointer-events-none absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/25 to-transparent transition-transform duration-700 group-hover:translate-x-full" />
+            <span className="relative flex items-center gap-3">
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/20 backdrop-blur-sm">
+                <CreditCard className="h-5 w-5 text-white" />
+              </span>
+              <span className="flex flex-col leading-tight text-left">
+                <span className="font-display text-lg font-bold text-white">{messages.misPagos.botonPagar}</span>
+                <span className="text-[11px] font-medium text-white/85">{messages.misPagos.botonPagarHint}</span>
+              </span>
+            </span>
+            <ArrowRight className="relative h-6 w-6 text-white transition-transform duration-200 group-hover:translate-x-1" />
+          </Link>
 
           {/* Mi Estado */}
           <Card className="neon-card overflow-hidden">

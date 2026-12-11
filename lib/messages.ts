@@ -318,6 +318,8 @@ export const messages = {
     metodosNoConfigurados: "Métodos de pago no configurados",
     tienesPendiente: "Tienes pendiente",
     faltaSegunMetodo: "Falta según método",
+    botonPagar: "Pagar",
+    botonPagarHint: "Registra tu pago en un minuto",
     metodoPago: "Método de pago",
     confirmarPagoTitulo: "Confirmar pago",
     eliminarPagoTitulo: "Eliminar pago",

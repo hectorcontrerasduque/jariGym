@@ -180,12 +180,22 @@ paths:
       description: |
         Usado por el sidebar y el login (nombre, logo, montos). Usa service role.
 
-        ⚠️ Es público y devuelve `gym_config` completo (`select *`), incluidos email y teléfono del dueño,
-        y todos los métodos de pago (activos e históricos).
+        ⚠️ Es público y devuelve columnas explícitas de `gym_config` (incluidos email y teléfono del dueño)
+        y de `gym_config_payment_methods` (activos e históricos). Cacheable: ver `Cache-Control`.
+
+        Los clientes que necesiten datos frescos tras guardar config (evento `config:updated`) deben
+        pedirlo con un parámetro de bust (`?t=...`) para saltarse la caché.
       security: []
       responses:
         "200":
           description: Configuración (o `null` si no existe) y métodos de pago ordenados por tipo.
+          headers:
+            Cache-Control:
+              schema: { type: string }
+              description: >-
+                `public, max-age=30, s-maxage=300, stale-while-revalidate=600` si las consultas
+                tuvieron éxito (30 s en el navegador, 300 s en el CDN); ausente si Supabase falló
+                (para no cachear `config: null`).
           content:
             application/json:
               schema:

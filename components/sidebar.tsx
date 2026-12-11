@@ -67,9 +67,10 @@ export function Sidebar() {
   }, [profile, pathname, router]);
 
   useEffect(() => {
-    const getGymConfig = async () => {
+    const getGymConfig = async (fresco = false) => {
       try {
-        const res = await fetch("/api/config/public");
+        const url = fresco ? `/api/config/public?t=${Date.now()}` : "/api/config/public";
+        const res = await fetch(url);
         const { config } = await res.json();
         if (config) {
           setHasConfig(true);
@@ -84,9 +85,9 @@ export function Sidebar() {
         setHasConfig(false);
       }
     };
-    getGymConfig();
+    void getGymConfig();
 
-    const handleConfigUpdated = () => getGymConfig();
+    const handleConfigUpdated = () => void getGymConfig(true);
     window.addEventListener("config:updated", handleConfigUpdated);
     return () => window.removeEventListener("config:updated", handleConfigUpdated);
   }, []);

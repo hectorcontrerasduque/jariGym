@@ -7,7 +7,7 @@
 | Lote | Alcance | Estado |
 |------|---------|--------|
 | 1 | Proxy/Edge — matcher + early-return | ✅ completado |
-| 2 | Caché `/api/config/public` | ⏳ pendiente |
+| 2 | Caché `/api/config/public` | ✅ completado |
 | 3 | RLS `(select get_user_role())` + índices | ⏳ pendiente |
 | 4 | Columnas explícitas (`select("*")` → listas) | ⏳ pendiente |
 | 5 | Paginación server-side en listado de Pagos | ⏳ pendiente |
@@ -45,14 +45,54 @@
 
 ---
 
-## Lote 2 — pendiente: Caché `/api/config/public`
+## Lote 2 — completado (2026-12-10)
 
-**Archivo**: `app/api/config/public/route.ts`
-**Problema**: GET público sin `Cache-Control`; consulta 2 tablas con service role cada vez. Consumido por ≥8 páginas.
-**Cambio**:
-- Agregar header `Cache-Control: public, max-age=30, s-maxage=300, stale-while-revalidate=600`.
-- Reemplazar `select("*")` por columnas explícitas en `gym_config` y `gym_config_payment_methods`.
-**Riesgo**: bajo (dato público, sin sesión).
+### Cambios aplicados
+
+1. **`app/api/config/public/route.ts`**
+   - `Cache-Control: public, max-age=30, s-maxage=300, stale-while-revalidate=600` solo en la respuesta correcta;
+     si `gym_config` o `gym_config_payment_methods` fallan → **sin** header (no cachear `config: null` 5 min en el edge).
+   - `select("*")` → columnas explícitas: **27 en `gym_config`** (esquema crossgym) y 9 en `gym_config_payment_methods`.
+
+2. **Frescura post-guardado** (los listeners re-fetchaban y quedarían con datos viejos por el TTL):
+   - `components/configuracion/app-theme.tsx` y `components/sidebar.tsx`: el fetch disparado por el evento
+     `config:updated` usa `?t=${Date.now()}` (bust → origen); el de montaje conserva la URL limpia.
+
+3. **`docs/api/openapi.yaml`** — description + `headers.Cache-Control` documentados.
+
+4. **`__tests__/config-public-route.test.ts`** (nuevo, 5 tests): header exacto, error → sin caché,
+   y lista exacta de columnas (sin `*`).
+
+### Verificación
+
+- `npm run lint` ✅ · `npm run typecheck` ✅ · `npm run test` → 49 archivos, 719 tests ✅ · `npm run build` ✅
+- Lista de columnas validada contra el `COPY public.gym_config (...)` de
+  `db/local/respaldo_crossgym_prod_data_estructura_20261203_104943.dump`: **27/27 exactas**
+  (mismo resultado para las 9 de `gym_config_payment_methods`).
+- `next start` + curl: header `cache-control` presente y `config` con datos reales.
+
+### Impacto estimado
+
+- Cada visita reutiliza la respuesta ≤30 s en el navegador y ≤300 s en el CDN de Vercel
+  (ahorro de invocaciones + 2 queries con service role por página que consume el endpoint).
+
+### Contexto de esquemas (importante)
+
+Este repo vive en 4 proyectos Supabase con esquemas distintos (`db/migrate_db.ps1:101-120`):
+
+| Proyecto | Ref | `color_*`, `bs_bank_info`, `default_payment_method` |
+|----------|-----|------------------------------------------------------|
+| crossgym-prod (`bolivares`) | `wgzzcpocvqvdtctjdklt` | ✅ 27 columnas |
+| crossgym-dev (`bolivares-dev`) | `dlusbfepxlmdlfbbypyn` | ✅ 27 columnas |
+| jarigym-dev (`.env.local`) | `szcxzabtrpdzwmaevsbh` | ❌ 18 columnas |
+| jarigym-prod (`.env.prod`, `jarigym.vercel.app`) | `uymlacysgbpmfmkidbzy` | ❌ 18 columnas |
+
+- **`CONFIG_COLUMNS` está escrito para el esquema crossgym** (las ramas `bolivares`/`bolivares-dev`).
+- jarigym **no se toca aún**: si este código llegara a jarigym sin aplicar 060/061/063/064,
+  el endpoint respondería `42703` → `config: null` (y sin `Cache-Control`). Aplicar esas 4
+  migraciones antes de llevar el código a jarigym.
+- `docs/migraciones.md:21-24` sigue diciendo "pendiente en crossgym-dev": info desactualizada
+  (crossgym-dev ya las tiene; quien falta es jarigym).
 
 ---
 

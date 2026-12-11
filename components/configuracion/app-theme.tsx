@@ -50,9 +50,10 @@ export function aplicarTema(config: TemaConfig | null | undefined) {
  */
 export default function AppTheme() {
   useEffect(() => {
-    const aplicar = async () => {
+    const aplicar = async (fresco: boolean) => {
       try {
-        const res = await fetch("/api/config/public");
+        const url = fresco ? `/api/config/public?t=${Date.now()}` : "/api/config/public";
+        const res = await fetch(url);
         if (!res.ok) return;
         const body = (await res.json()) as { config: TemaConfig | null };
         aplicarTema(body.config);
@@ -60,9 +61,10 @@ export default function AppTheme() {
         // sin red o error → CSS hardcodeado
       }
     };
-    void aplicar();
-    window.addEventListener("config:updated", aplicar);
-    return () => window.removeEventListener("config:updated", aplicar);
+    const alActualizarConfig = () => void aplicar(true);
+    void aplicar(false);
+    window.addEventListener("config:updated", alActualizarConfig);
+    return () => window.removeEventListener("config:updated", alActualizarConfig);
   }, []);
 
   return null;

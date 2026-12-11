@@ -11,7 +11,7 @@
 | 3 | RLS `(select get_user_role())` + índices | ✅ completado (dev; prod/ jarigym pendientes de aplicar) |
 | 4 | Columnas explícitas (`select("*")` → listas) | ✅ completado |
 | 5 | Paginación server-side en listado de Pagos | ✅ completado |
-| 6 | Storage — comprimir logo/comprobante + delete ext | ⏳ pendiente |
+| 6 | Storage — comprimir logo/comprobante + delete ext | ✅ completado |
 | 7 | `/api/health` anti-pausa 7 días | ⏳ pendiente |
 | 8 | `next/image` cuota (opcional) | ⏳ pendiente |
 
@@ -179,12 +179,31 @@ La dev tiene solo 3 pagos / 2 perfiles: la mejora es de **plan** (InitPlan + ín
 
 ---
 
-## Lote 6 — pendiente: Storage
+## Lote 6 ✅ — Storage: compresión + limpieza de logos (2026-12-11)
 
-- `app/dashboard/reportar-pago/page.tsx:357-359` → usar `comprimirImagen` (como hace el flujo Bs en `bolivares.service.ts:303`).
-- `app/dashboard/configuracion/page.tsx:232-234` → comprimir logo (WebP ≤512px).
-- `configuracion/page.tsx:257-258` → delete de logo debe cubrir todas las extensiones (`.webp`, `.jpeg`, etc.), no solo `.png`/`.jpg`.
-**Riesgo**: bajo.
+**Archivos**: `lib/features/pagos/comprimir-imagen.ts`, `app/dashboard/reportar-pago/page.tsx`, `app/dashboard/configuracion/page.tsx`, nuevo `__tests__/comprimir-imagen.test.ts` (7 tests).
+
+**Cambios**:
+1. **Comprobante no-Bs** (`reportar-pago:354`): el upload ahora pasa por `comprimirImagen(comprobante)` (JPEG 0.5 @1600px, igual que el flujo Bs) y sube con `contentType`. Antes subía la foto de cámara cruda (varios MB).
+2. **Logo** (`configuracion`): `comprimirImagen(file, { maxLado: 512, calidad: 0.85, mime: "image/webp" })` y nombre fijo `logo.<ext del resultado>` (antes `logo.${file.name.split(".").pop()}` → subía el original tal cual). `comprimirImagen` ahora acepta `OpcionesCompresion {maxLado, calidad, mime}` (defaults intactos → el flujo Bs no cambia) y exporta `extensionDeImagen(tipo)`.
+3. **Delete del logo**: `remove(["logo.png"])` + `remove(["logo.jpg"])` → `list("")` y borra **todos** los archivos `logo*` del bucket (cubre `.webp`, `.jpeg`, etc.). Además, tras subir, `limpiarVariantesLogo()` borra las variantes viejas → no se acumulan archivos huérfanos.
+
+**Uso medido de Storage (2026-12-11, `storage.objects` vía psql en los 4 proyectos)**:
+
+| Proyecto | archivos | bytes | detalle |
+|---|---|---|---|
+| jarigym-dev | 1 | 65 KB | `logo.jpg` |
+| crossgym-dev | 3 | 826 KB | `logo.jpg` 663 KB + 2 comprobantes `payments/` 162 KB |
+| jarigym-prod | 3 | 593 KB | `logo.jpg` 550 KB, `logo.webp` 28 KB, `logo.jpeg` 14 KB (variantes huérfanas del bug del delete) |
+| crossgym-prod | 0 | 0 | — |
+| **Total** | | **≈1.5 MB** | muy lejos del límite de 1 GB |
+
+**Impacto**: logo 550–663 KB → ~28–50 KB (−95 %); foto de cámara 3–5 MB → ~150–300 KB. A1.5 MB actual y con rotación de 3 meses en `payments/`, harían falta miles de comprobantes para acercarse a 1 GB.
+
+**Gap conocido (pendiente, opcional)**: los comprobantes **no-Bs** se guardan en `<userId>/<fecha>_<nombre>` y **no entran en `rotarImagenesVencidas()`** (que solo lista `payments/`); sí se borran al borrar el pago (`receipt_url` en `api/pagos/route.ts:99`). Si el bucket crece, extender la rotación a ese prefijo.
+
+**Verificación**: `lint` ✅ · `typecheck` 0 errores ✅ · `test` 51 archivos / 737 tests ✅ · `next build` ✅.
+> Pendiente: probar subida/borrado de logo en la UI (al re-subir se limpiarán las variantes huérfanas de jarigym-prod; jarigym no se toca por script).
 
 ---
 

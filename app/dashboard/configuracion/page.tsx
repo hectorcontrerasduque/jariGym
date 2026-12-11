@@ -9,6 +9,7 @@ import { METODOS_PAGO_DEFAULT } from "@/lib/services/config/config.service";
 import { dedupeMetodos, metodoPorDefecto } from "@/lib/features/pagos/domain/metodos";
 import { BS_BANK_INFO_DEFAULT, validarBsBankInfo } from "@/lib/services/config/bank-info";
 import { createClient } from "@/lib/supabase/client";
+import { comprimirImagen, extensionDeImagen } from "@/lib/features/pagos/comprimir-imagen";
 import { Save, Building2, User, CreditCard, Upload, Dumbbell, Trash2, Landmark, Palette, X } from "lucide-react";
 import { showToast } from "@/components/ui/toast";
 import { Loader } from "@/components/ui/loader";
@@ -26,6 +27,22 @@ const metodoLabels: Record<MetodoPago, { label: string; icon: ReactNode; locked?
   bs: { label: messages.metodoPago.bs, icon: <FlagVe className="w-5 h-3.5" /> },
   binance: { label: messages.configuracion.metodoBinance, icon: "🟡", locked: true },
 };
+
+/** Borra del bucket las variantes de logo que no sean la recién subida. */
+async function limpiarVariantesLogo(
+  supabase: ReturnType<typeof createClient>,
+  mantener: string
+): Promise<void> {
+  try {
+    const { data } = await supabase.storage.from("logos").list("", { limit: 100 });
+    const sobrantes = (data || [])
+      .filter((item) => item.id != null && item.name.startsWith("logo") && item.name !== mantener)
+      .map((item) => item.name);
+    if (sobrantes.length) await supabase.storage.from("logos").remove(sobrantes);
+  } catch {
+    // best-effort: un fallo de limpieza no debe romper la subida
+  }
+}
 
 function buildMetodosState(dbRecords: PaymentMethod[]): PaymentMethod[] {
   const dbMap = new Map(dedupeMetodos(dbRecords).map((r) => [r.payment_method, r]));
@@ -227,13 +244,15 @@ export default function ConfiguracionPage() {
     setUploadingLogo(true);
     try {
       const supabase = createClient();
-      const fileExt = file.name.split(".").pop();
-      const fileName = `logo.${fileExt}`;
+      const comprimido = await comprimirImagen(file, { maxLado: 512, calidad: 0.85, mime: "image/webp" });
+      const fileName = `logo.${extensionDeImagen(comprimido.type)}`;
       const { error: uploadError } = await supabase.storage
         .from("logos")
-        .upload(fileName, file, { upsert: true });
+        .upload(fileName, comprimido, { upsert: true, contentType: comprimido.type || undefined });
 
       if (uploadError) throw uploadError;
+
+      await limpiarVariantesLogo(supabase, fileName);
 
       const { data: urlData } = supabase.storage.from("logos").getPublicUrl(fileName);
       const logoUrl = `${urlData.publicUrl}?t=${Date.now()}`;
@@ -254,8 +273,13 @@ export default function ConfiguracionPage() {
   const handleDeleteLogo = async () => {
     try {
       const supabase = createClient();
-      await supabase.storage.from("logos").remove(["logo.png"]).catch(() => {});
-      await supabase.storage.from("logos").remove(["logo.jpg"]).catch(() => {});
+      const { data } = await supabase.storage.from("logos").list("", { limit: 100 });
+      const nombres = (data || [])
+        .filter((item) => item.id != null && item.name.startsWith("logo"))
+        .map((item) => item.name);
+      if (nombres.length) {
+        await supabase.storage.from("logos").remove(nombres).catch(() => {});
+      }
       setConfig({ ...config, logo_url: "" });
       await fetch("/api/config", {
         method: "POST",

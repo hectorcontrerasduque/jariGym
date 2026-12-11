@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { pagosService } from "@/lib/features/pagos/service";
 import { bolivaresService } from "@/lib/features/pagos/bolivares.service";
+import { comprimirImagen } from "@/lib/features/pagos/comprimir-imagen";
 import { parseNumero } from "@/lib/features/pagos/ocr";
 import { dedupeMetodos, metodosActivos, metodoPorDefecto } from "@/lib/features/pagos/domain/metodos";
 import { datosPagoBs } from "@/lib/features/pagos/domain/banco";
@@ -353,10 +354,11 @@ function ReportarPagoForm() {
         let comprobanteUrl = "";
         if (needsComprobante(formData.metodo_pago) && comprobante) {
           const supabase = createClient();
-          const fileName = `${targetUserId}/${Date.now()}_${comprobante.name}`;
+          const archivo = await comprimirImagen(comprobante);
+          const fileName = `${targetUserId}/${Date.now()}_${archivo.name}`;
           const { error: uploadError } = await supabase.storage
             .from("comprobantes")
-            .upload(fileName, comprobante);
+            .upload(fileName, archivo, { contentType: archivo.type || undefined });
           if (uploadError) throw uploadError;
           const { data: urlData } = supabase.storage.from("comprobantes").getPublicUrl(fileName);
           comprobanteUrl = urlData.publicUrl;

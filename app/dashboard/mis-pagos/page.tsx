@@ -1055,6 +1055,16 @@ function MisPagosContent() {
             {activeTab === "home" ? "Resumen de tu cuenta" : miembroSeleccionado ? `Pagos de ${miembroSeleccionado.full_name || miembroSeleccionado.email}` : "Historial y registro de pagos"}
           </p>
         </div>
+        {activeTab === "home" && !isSuperAdmin && (
+          <Link
+            href="/dashboard/reportar-pago"
+            className="group inline-flex w-fit items-center gap-1.5 rounded-full border border-white/20 bg-gradient-to-r from-gym-primary to-gym-secondary animate-gradientShift px-3 py-1.5 text-xs font-semibold text-white shadow-[0_0_15px_rgba(56,189,248,0.45)] transition-transform duration-200 hover:scale-105 active:scale-95"
+          >
+            <CreditCard className="h-3.5 w-3.5" />
+            {messages.misPagos.botonPagar}
+            <ArrowRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
+          </Link>
+        )}
         {activeTab === "pagos" && (
           <div className="flex items-center gap-2">
             <select
@@ -1255,24 +1265,6 @@ function MisPagosContent() {
               )}
             </div>
           </div>
-
-          {/* CTA Pagar */}
-          <Link
-            href="/dashboard/reportar-pago"
-            className="group relative flex items-center justify-between gap-3 overflow-hidden rounded-2xl border border-gym-primary/40 bg-gradient-to-r from-gym-primary via-gym-secondary to-gym-primary animate-gradientShift px-5 py-4 shadow-[0_0_25px_rgba(56,189,248,0.35)] transition-transform duration-200 hover:scale-[1.01] active:scale-[0.99]"
-          >
-            <span className="pointer-events-none absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/25 to-transparent transition-transform duration-700 group-hover:translate-x-full" />
-            <span className="relative flex items-center gap-3">
-              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/20 backdrop-blur-sm">
-                <CreditCard className="h-5 w-5 text-white" />
-              </span>
-              <span className="flex flex-col leading-tight text-left">
-                <span className="font-display text-lg font-bold text-white">{messages.misPagos.botonPagar}</span>
-                <span className="text-[11px] font-medium text-white/85">{messages.misPagos.botonPagarHint}</span>
-              </span>
-            </span>
-            <ArrowRight className="relative h-6 w-6 text-white transition-transform duration-200 group-hover:translate-x-1" />
-          </Link>
 
           {/* Mi Estado */}
           <Card className="neon-card overflow-hidden">
@@ -2562,7 +2554,7 @@ function MisPagosContent() {
     </div>
 
       {/* Mobile floating buttons for payment form */}
-      {showForm ? (
+      {(isSuperAdmin || activeTab === "pagos") && (showForm ? (
           <button
             type="submit"
             form="pago-form"
@@ -2582,7 +2574,7 @@ function MisPagosContent() {
           >
             <Plus className="w-6 h-6" />
           </button>
-      )}
+      ))}
 
       <ModalActivarPush
         isOpen={showModalPush}

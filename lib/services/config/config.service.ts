@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/client";
 import { messages } from "@/lib/messages";
+import { CONFIG_COLUMNS, METODOS_COLUMNS, METODOS_SOLO_ID_COLUMNS } from "@/lib/features/config/columnas";
 import type { GymConfig, MetodoPago, PaymentMethod } from "@/lib/types";
 
 export const METODOS_PAGO_DEFAULT: MetodoPago[] = ["efectivo", "bs", "binance"];
@@ -10,7 +11,7 @@ export class ConfigService {
   async getConfig(): Promise<GymConfig | null> {
     const { data, error } = await this.supabase
       .from("gym_config")
-      .select("*")
+      .select(CONFIG_COLUMNS)
       .limit(1)
       .single();
 
@@ -123,7 +124,7 @@ export class ConfigService {
   async getMetodosPago(): Promise<PaymentMethod[]> {
     const { data } = await this.supabase
       .from("gym_config_payment_methods")
-      .select("*")
+      .select(METODOS_COLUMNS)
       .eq("is_active", true)
       .order("payment_method");
 
@@ -133,7 +134,7 @@ export class ConfigService {
   async saveMetodosPago(metodos: PaymentMethod[]): Promise<void> {
     const { data: existingRecords, error: existingError } = await this.supabase
       .from("gym_config_payment_methods")
-      .select("*");
+      .select(METODOS_SOLO_ID_COLUMNS);
     if (existingError) throw existingError;
 
     // Desactivar todos los registros existentes primero
@@ -165,7 +166,7 @@ export class ConfigService {
   async getMetodoPago(metodo: MetodoPago): Promise<PaymentMethod | null> {
     const { data, error } = await this.supabase
       .from("gym_config_payment_methods")
-      .select("*")
+      .select(METODOS_COLUMNS)
       .eq("payment_method", metodo)
       .eq("is_active", true)
       .limit(1)

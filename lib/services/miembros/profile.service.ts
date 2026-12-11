@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { sendWelcomeEmail } from "@/lib/services/email/email.service";
+import { PROFILE_COLUMNS } from "@/lib/services/miembros/columnas";
 
 export interface CreateProfileOptions {
   id: string;
@@ -135,7 +136,7 @@ export async function createOrUpdateUser(
   if (params.id) {
     const { data } = await supabase
       .from("profiles")
-      .select("*")
+      .select(PROFILE_COLUMNS)
       .eq("id", params.id)
       .maybeSingle();
     existingProfile = data;
@@ -144,7 +145,7 @@ export async function createOrUpdateUser(
   if (!existingProfile && emailLower) {
     const { data } = await supabase
       .from("profiles")
-      .select("*")
+      .select(PROFILE_COLUMNS)
       .eq("email", emailLower)
       .maybeSingle();
     existingProfile = data;

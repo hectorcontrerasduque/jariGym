@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/client";
 import { messages } from "@/lib/messages";
+import { PROFILE_COLUMNS } from "@/lib/services/miembros/columnas";
 import type { Profile } from "@/lib/types";
 
 export class AuthService {
@@ -80,7 +81,7 @@ export class AuthService {
 
     const { data } = await this.supabase
       .from("profiles")
-      .select("*")
+      .select(PROFILE_COLUMNS)
       .eq("id", user.id)
       .single();
 

@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { messages } from "@/lib/messages";
 import { applyRateLimit } from "@/lib/middleware/rate-limit";
+import { CONFIG_COLUMNS } from "@/lib/features/config/columnas";
+import { NOTIF_CONFIG_COLUMNS } from "@/lib/features/notificaciones/columnas";
 import {
   ejecutarCorrida,
   iniciarPresupuesto,
@@ -50,7 +52,7 @@ export async function POST(request: Request) {
 
     const { data: gymConfig } = await supabase
       .from("gym_config")
-      .select("*")
+      .select(CONFIG_COLUMNS)
       .limit(1)
       .single();
 
@@ -64,7 +66,7 @@ export async function POST(request: Request) {
 
     const configsQuery = supabase
       .from("notification_config")
-      .select("*")
+      .select(NOTIF_CONFIG_COLUMNS)
       .eq("is_active", true);
 
     const { data: configs } = tipoFiltro

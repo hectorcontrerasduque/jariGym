@@ -9,7 +9,7 @@
 | 1 | Proxy/Edge — matcher + early-return | ✅ completado |
 | 2 | Caché `/api/config/public` | ✅ completado |
 | 3 | RLS `(select get_user_role())` + índices | ✅ completado (dev; prod/ jarigym pendientes de aplicar) |
-| 4 | Columnas explícitas (`select("*")` → listas) | ⏳ pendiente |
+| 4 | Columnas explícitas (`select("*")` → listas) | ✅ completado |
 | 5 | Paginación server-side en listado de Pagos | ⏳ pendiente |
 | 6 | Storage — comprimir logo/comprobante + delete ext | ⏳ pendiente |
 | 7 | `/api/health` anti-pausa 7 días | ⏳ pendiente |
@@ -123,19 +123,31 @@ La dev tiene solo 3 pagos / 2 perfiles: la mejora es de **plan** (InitPlan + ín
 
 ---
 
-## Lote 4 — pendiente: Columnas explícitas
+## Lote 4 ✅ — Columnas explícitas (2026-12-10)
 
-**Archivos y líneas** (de auditoría inicial):
-- `app/dashboard/mis-pagos/page.tsx:225,244,252,296` — `select("*")` en profile/payments; línea 296 lista **todos** los perfiles activos también para miembros comunes → guardar por rol.
-- `app/dashboard/miembros/page.tsx:75,118` — profile `select("*")`.
-- `lib/features/pagos/service.ts:398,532` — payments `select("*")`.
-- `app/dashboard/dashboard-client.tsx:201` y `lib/features/dashboard/carga.ts:57` — gym_config `select("*")`.
-- `lib/services/miembros/miembros.service.ts:41` — `buscarMiembros` `select("*")`.
-- `lib/services/notificaciones/notificaciones.service.ts:12,60,69,148`.
-- `lib/services/config/config.service.ts:13,126,136,168`.
-- `lib/services/miembros/profile.service.ts:138,147`.
-- `lib/services/auth/auth.service.ts:83`.
-**Riesgo**: bajo.
+**Constantes nuevas** (las listas se derivaron de `information_schema` + grep de uso real):
+- `lib/features/config/columnas.ts` → `CONFIG_COLUMNS` (27, byte-idéntica a la que estaba en `app/api/config/public/route.ts`, que ahora la importa), `METODOS_COLUMNS` (9), `METODOS_SOLO_ID_COLUMNS` (2).
+- `lib/features/pagos/columnas.ts` → `PAYMENTS_COLUMNS` (10 de 13), `PAYMENT_DETAIL_COLUMNS` (7).
+- `lib/features/notificaciones/columnas.ts` → `NOTIF_CONFIG_COLUMNS` (10 de 14), `NOTIF_LOG_COLUMNS` (7 de 10).
+- `lib/services/miembros/columnas.ts` → `PROFILE_COLUMNS` (20), `PROFILE_LIST_COLUMNS` (14; `MiembrosService.SELECT_COLUMNS` ahora lo referencia).
+
+**Sitios cambiados (29)**:
+- `gym_config` → `CONFIG_COLUMNS`: `dashboard-client.tsx:201`, `carga.ts:57`, `config.service.ts:13`, `notificaciones.service.ts:12`, `api/notificaciones/procesar/route.ts:53`.
+- `gym_config_payment_methods`: `config.service.ts:126,168` → `METODOS_COLUMNS`; `config.service.ts:136` y `api/config/route.ts:104` → `METODOS_SOLO_ID_COLUMNS` (solo leen `id`/`is_active`).
+- `notification_config` → `NOTIF_CONFIG_COLUMNS`: `notificaciones.service.ts:60,69`, `api/notificaciones/route.ts:123`, `procesar/route.ts:67`.
+- `notification_log` → `NOTIF_LOG_COLUMNS` + nested: `notificaciones.service.ts:148`.
+- `profiles` → `PROFILE_COLUMNS`: `mis-pagos:225`, `miembros/page:75,118,303`, `perfil/page:74`, `auth.service.ts:83`, `miembros.service.ts:42,53`, `profile.service.ts:138,147`.
+- `profiles` lista → `PROFILE_LIST_COLUMNS`: `mis-pagos:296`.
+- `payments`/`payment_detail` → `PAYMENTS_COLUMNS`+`PAYMENT_DETAIL_COLUMNS`: `mis-pagos:244,252`, `pagos/service.ts:399,533`.
+
+**Decisiones**:
+- **No se tocó lógica**: el guard por rol de `mis-pagos:296` (que dejaba de cargar la lista de perfiles para miembros comunes) **no se aplicó** — queda pendiente como mejora aparte.
+- Se eliminó de las listas `payments.updated_at/created_by/updated_by` y `notification_*.created_at/updated_at/created_by/updated_by` (0 usos en el código).
+- TypeScript exige que la lista cumpla el tipo de retorno → `as Payment[]` / `as Profile[]` / `as NotificacionConfig[]` en 7 puntos (mismo patrón que ya usaba el repo). Los selects con embed (`detail:…`, `profile:…`, `notification_config:…`) resuelven como array en los tipos y objeto en runtime → `as unknown as` en 2 puntos (sin cambio de runtime).
+- **Los strings de las constantes tienen que ser literales de una sola línea**: con `+` o template el tipo es `string` y el parser de Supabase devuelve `GenericStringError` (rompe `tsc`).
+
+**Verificación**: `lint` ✅ · `typecheck` 0 errores ✅ · `test` 49/719 ✅ · `next build` ✅ · `CONFIG_COLUMNS`/`METODOS_COLUMNS` byte-idénticas a las de `HEAD` ✅ · `GET /api/config/public` responde 200 con los 9 campos de `metodos` ✅.
+> Ojo: **`.env.local` apunta a jarigym-dev** (`szcxzabtrpdzwmaevsbh`), no a crossgym → en local ese endpoint devuelve `config: null` por el `42703` de las columnas `color_*` (pre-existente, se arregla al aplicar 060/061/063/064 en jarigym).
 
 ---
 

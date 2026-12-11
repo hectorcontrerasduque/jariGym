@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { createClient as createAuthClient } from "@/lib/supabase/server";
 import { messages } from "@/lib/messages";
 import { getAdminLevel, isFullAdmin } from "@/lib/admin-level";
+import { METODOS_SOLO_ID_COLUMNS } from "@/lib/features/config/columnas";
 
 export async function POST(request: Request) {
   try {
@@ -101,7 +102,7 @@ export async function POST(request: Request) {
     if (Array.isArray(metodos)) {
       const { data: existingMethods, error: existingMethodsError } = await serviceSupabase
         .from("gym_config_payment_methods")
-        .select("*");
+        .select(METODOS_SOLO_ID_COLUMNS);
       if (existingMethodsError) {
         return NextResponse.json({ error: existingMethodsError.message }, { status: 500 });
       }

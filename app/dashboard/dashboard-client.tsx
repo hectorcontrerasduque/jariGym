@@ -25,6 +25,7 @@ import { Badge } from "@/components/ui/badge";
 import { Modal } from "@/components/ui/modal";
 import { createClient } from "@/lib/supabase/client";
 import { pagosService } from "@/lib/features/pagos/service";
+import { CONFIG_COLUMNS } from "@/lib/features/config/columnas";
 import { filtrarElegibles } from "@/lib/features/pagos/domain/elegibles";
 import type { ElegiblesResult, PagoRPCRow } from "@/lib/features/pagos/domain/types";
 import { mapearMiembros, type DashboardRaw, type PerfilDashboard } from "@/lib/features/dashboard/carga";
@@ -198,7 +199,7 @@ export function DashboardClient({ datosIniciales }: { datosIniciales: Promise<Da
           pagosService.pagosDelAnio(anioSeleccionado),
           pagosService.pagosRecientesAprobados(anioSeleccionado),
           pagosService.aniosConPagos(),
-          supabase.from("gym_config").select("*").limit(1).maybeSingle(),
+          supabase.from("gym_config").select(CONFIG_COLUMNS).limit(1).maybeSingle(),
         ]);
         restoPromise.catch(() => {}); // handled below; avoids an unhandled rejection while step 1 runs
 

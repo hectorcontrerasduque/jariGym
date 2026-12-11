@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { messages } from "@/lib/messages";
 import { applyRateLimit } from "@/lib/middleware/rate-limit";
+import { NOTIF_CONFIG_COLUMNS } from "@/lib/features/notificaciones/columnas";
 import {
   ejecutarCorrida,
   iniciarPresupuesto,
@@ -120,7 +121,7 @@ async function ejecutar(request: NextRequest) {
 
     const { data: configs } = await supabase
       .from("notification_config")
-      .select("*")
+      .select(NOTIF_CONFIG_COLUMNS)
       .eq("is_active", true);
 
     if (!configs || configs.length === 0) {

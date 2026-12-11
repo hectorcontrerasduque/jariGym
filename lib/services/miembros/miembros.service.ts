@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/client";
 import { messages } from "@/lib/messages";
+import { PROFILE_COLUMNS, PROFILE_LIST_COLUMNS } from "@/lib/services/miembros/columnas";
 import type { Profile, Membership } from "@/lib/types";
 
 export class MiembrosService {
@@ -15,7 +16,7 @@ export class MiembrosService {
     return (data || []) as Profile[];
   }
 
-  private static readonly SELECT_COLUMNS = "id, full_name, email, avatar_url, activo, role, start_date, phone_number, document_id, inscription_admin_note, inscription_paid, inscription_amount_paid, arrival_time, departure_time";
+  private static readonly SELECT_COLUMNS = PROFILE_LIST_COLUMNS;
 
   async listarPaginated(opts: { from: number; to: number; search?: string }): Promise<{ data: Profile[]; count: number }> {
     const { from, to, search } = opts;
@@ -38,7 +39,7 @@ export class MiembrosService {
   async buscarMiembros(busqueda: string): Promise<Profile[]> {
     const { data, error } = await this.supabase
       .from("profiles")
-      .select("*")
+      .select(PROFILE_COLUMNS)
       .or(`full_name.ilike.%${busqueda}%,email.ilike.%${busqueda}%`)
       .order("full_name", { ascending: true })
       .limit(10);
@@ -50,7 +51,7 @@ export class MiembrosService {
   async obtenerMiembro(id: string): Promise<Profile | null> {
     const { data, error } = await this.supabase
       .from("profiles")
-      .select("*")
+      .select(PROFILE_COLUMNS)
       .eq("id", id)
       .single();
 

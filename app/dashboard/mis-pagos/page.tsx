@@ -6,6 +6,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { pagosService } from "@/lib/features/pagos/service";
+import { PAYMENTS_COLUMNS, PAYMENT_DETAIL_COLUMNS } from "@/lib/features/pagos/columnas";
+import { PROFILE_COLUMNS, PROFILE_LIST_COLUMNS } from "@/lib/services/miembros/columnas";
 import { bolivaresService } from "@/lib/features/pagos/bolivares.service";
 import { dedupeMetodos, metodosActivos, metodoPorDefecto } from "@/lib/features/pagos/domain/metodos";
 import {
@@ -222,7 +224,7 @@ function MisPagosContent() {
 
     const { data: profileData } = await supabase
       .from("profiles")
-      .select("*")
+      .select(PROFILE_COLUMNS)
       .eq("id", user.id)
       .single();
     if (requestId !== fetchRequestIdRef.current) return;
@@ -241,19 +243,19 @@ function MisPagosContent() {
       if (currentIsAdmin) {
         const { data: pg, error: pgError } = await supabase
           .from("payments")
-          .select("*, detail:payment_detail(*)")
+          .select(`${PAYMENTS_COLUMNS}, detail:payment_detail(${PAYMENT_DETAIL_COLUMNS})`)
           .eq("user_id", targetId)
           .order("created_at", { ascending: false });
         if (pgError) throw pgError;
-        pagosData = pg || [];
+        pagosData = (pg || []) as Payment[];
       } else {
         const { data: pg, error: pgError } = await supabase
           .from("payments")
-          .select("*, detail:payment_detail(*)")
+          .select(`${PAYMENTS_COLUMNS}, detail:payment_detail(${PAYMENT_DETAIL_COLUMNS})`)
           .eq("user_id", targetId)
           .order("created_at", { ascending: false });
         if (pgError) throw pgError;
-        pagosData = pg || [];
+        pagosData = (pg || []) as Payment[];
       }
     } catch (err) {
       console.error("Error cargando pagos:", err);
@@ -293,15 +295,16 @@ function MisPagosContent() {
         const supabase = createClient();
         const { data: miembrosData, error } = await supabase
           .from("profiles")
-          .select("*")
+          .select(PROFILE_LIST_COLUMNS)
           .eq("activo", true)
           .eq("registered", true)
           .order("full_name");
         if (error) throw error;
         if (miembrosData) {
-          setMiembros(miembrosData);
+          const perfiles = miembrosData as Profile[];
+          setMiembros(perfiles);
           if (memberFromUrl && !miembroSeleccionado) {
-            const found = miembrosData.find((m) => m.id === memberFromUrl);
+            const found = perfiles.find((m) => m.id === memberFromUrl);
             if (found) setMiembroSeleccionado(found);
           }
         }

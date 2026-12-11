@@ -1,4 +1,6 @@
 import { createClient } from "@/lib/supabase/client";
+import { CONFIG_COLUMNS } from "@/lib/features/config/columnas";
+import { NOTIF_CONFIG_COLUMNS, NOTIF_LOG_COLUMNS } from "@/lib/features/notificaciones/columnas";
 import type { GymConfig, NotificacionConfig, NotificacionLog } from "@/lib/types";
 
 export class NotificacionesService {
@@ -9,7 +11,7 @@ export class NotificacionesService {
   async getConfigGlobal(): Promise<GymConfig | null> {
     const { data, error } = await this.supabase
       .from("gym_config")
-      .select("*")
+      .select(CONFIG_COLUMNS)
       .limit(1)
       .single();
     if (error || !data) return null;
@@ -57,19 +59,19 @@ export class NotificacionesService {
     await this.ensureDefaultConfigs();
     const { data, error } = await this.supabase
       .from("notification_config")
-      .select("*")
+      .select(NOTIF_CONFIG_COLUMNS)
       .order("notification_type");
     if (error) throw error;
-    return data || [];
+    return (data || []) as NotificacionConfig[];
   }
 
   async getNotificacionConfigByTipo(tipo: string): Promise<NotificacionConfig | null> {
     const { data } = await this.supabase
       .from("notification_config")
-      .select("*")
+      .select(NOTIF_CONFIG_COLUMNS)
       .eq("notification_type", tipo)
       .single();
-    return data;
+    return data as NotificacionConfig | null;
   }
 
   async updateNotificacionConfig(id: string, updates: Partial<NotificacionConfig>): Promise<void> {
@@ -145,11 +147,11 @@ export class NotificacionesService {
   async getHistorial(limit = 50): Promise<NotificacionLog[]> {
     const { data, error } = await this.supabase
       .from("notification_log")
-      .select("*, notification_config(*)")
+      .select(`${NOTIF_LOG_COLUMNS}, notification_config(${NOTIF_CONFIG_COLUMNS})`)
       .order("sent_at", { ascending: false })
       .limit(limit);
     if (error) throw error;
-    return data || [];
+    return (data || []) as unknown as NotificacionLog[];
   }
 }
 

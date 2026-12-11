@@ -9,6 +9,7 @@ import { PasswordInput } from "@/components/ui/password-input";
 import { Modal } from "@/components/ui/modal";
 import { Avatar } from "@/components/ui/avatar";
 import { miembrosService } from "@/lib/services/miembros/miembros.service";
+import { PROFILE_COLUMNS } from "@/lib/services/miembros/columnas";
 import { formatDate, formatCurrency } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/client";
 import { Users, Search, Plus, Settings, Save, Pencil, ChevronDown, ChevronUp, CreditCard } from "lucide-react";
@@ -72,7 +73,7 @@ export default function MiembrosPage() {
     if (user) {
       const { data: profile } = await supabase
         .from("profiles")
-        .select("*")
+        .select(PROFILE_COLUMNS)
         .eq("id", user.id)
         .single();
       setCurrentUser(profile);
@@ -115,7 +116,7 @@ export default function MiembrosPage() {
         if (user) {
           const { data } = await supabase
             .from("profiles")
-            .select("*")
+            .select(PROFILE_COLUMNS)
             .eq("id", user.id)
             .single();
           profile = data;
@@ -300,7 +301,7 @@ export default function MiembrosPage() {
 
       const { data: freshProfile } = await supabase
         .from("profiles")
-        .select("*")
+        .select(PROFILE_COLUMNS)
         .eq("id", miembro.id)
         .single();
       if (freshProfile) setSelectedMiembro(freshProfile);

@@ -1,4 +1,5 @@
 import { PagosService } from "@/lib/features/pagos/service";
+import { CONFIG_COLUMNS } from "@/lib/features/config/columnas";
 import type { ElegiblesInput } from "@/lib/features/pagos/domain/elegibles";
 import type { ElegiblesResult, PagoRPCRow } from "@/lib/features/pagos/domain/types";
 import type { GymConfig, Profile } from "@/lib/types";
@@ -54,7 +55,7 @@ export async function consultarDashboard(supabase: SupabaseLike, anio: number): 
       service.pagosDelAnio(anio),
       service.pagosRecientesAprobados(anio),
       service.aniosConPagos(),
-      supabase.from("gym_config").select("*").limit(1).maybeSingle(),
+      supabase.from("gym_config").select(CONFIG_COLUMNS).limit(1).maybeSingle(),
     ]);
 
     const profile = (profileResult.data as PerfilDashboard | null) ?? null;

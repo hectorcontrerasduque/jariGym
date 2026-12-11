@@ -9,6 +9,7 @@ import { PasswordInput } from "@/components/ui/password-input";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { createClient } from "@/lib/supabase/client";
+import { PROFILE_COLUMNS } from "@/lib/services/miembros/columnas";
 import { showToast } from "@/components/ui/toast";
 import { Loader } from "@/components/ui/loader";
 import { messages } from "@/lib/messages";
@@ -71,7 +72,7 @@ function PerfilContent() {
         if (targetId !== profileUserId) {
           const { data: targetData } = await supabase
             .from("profiles")
-            .select("*")
+            .select(PROFILE_COLUMNS)
             .eq("id", targetId)
             .single();
           if (!cancelled && targetData) {

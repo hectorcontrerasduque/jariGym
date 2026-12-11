@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/client";
 import { messages } from "@/lib/messages";
+import { PAYMENTS_COLUMNS, PAYMENT_DETAIL_COLUMNS } from "@/lib/features/pagos/columnas";
 import type { Pago, MetodoPago, TipoPago, Profile, DetallePago } from "@/lib/types";
 import { metodoPrincipal } from "@/lib/utils";
 import type { ElegiblesResult, MesConCobertura, Moroso, PagoRPCRow } from "./domain/types";
@@ -395,7 +396,7 @@ export class PagosService {
 
     let query = supabase
       .from("payments")
-      .select("*, detail:payment_detail!inner(*)")
+      .select(`${PAYMENTS_COLUMNS}, detail:payment_detail!inner(${PAYMENT_DETAIL_COLUMNS})`)
       .order("created_at", { ascending: false });
 
     if (estado) {
@@ -418,7 +419,7 @@ export class PagosService {
       if (existing) {
         existing.detail = [...(existing.detail || []), ...detailArr];
       } else {
-        pagosMap.set(row.id, { ...row, detail: detailArr });
+        pagosMap.set(row.id, { ...row, detail: detailArr } as Pago);
       }
     }
     const pagos = Array.from(pagosMap.values());
@@ -529,7 +530,7 @@ export class PagosService {
 
     let query = supabase
       .from("payments")
-      .select("*, detail:payment_detail!inner(*), profile:profiles!user_id(full_name)")
+      .select(`${PAYMENTS_COLUMNS}, detail:payment_detail!inner(${PAYMENT_DETAIL_COLUMNS}), profile:profiles!user_id(full_name)`)
       .eq("status", "aprobado")
       .order("created_at", { ascending: false });
 
@@ -547,7 +548,7 @@ export class PagosService {
       if (existing) {
         existing.detail = [...(existing.detail || []), ...detailArr];
       } else {
-        pagosMap.set(row.id, { ...row, detail: detailArr });
+        pagosMap.set(row.id, { ...row, detail: detailArr } as unknown as Pago);
       }
     }
     return Array.from(pagosMap.values());

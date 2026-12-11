@@ -8,7 +8,7 @@
 |------|---------|--------|
 | 1 | Proxy/Edge — matcher + early-return | ✅ completado |
 | 2 | Caché `/api/config/public` | ✅ completado |
-| 3 | RLS `(select get_user_role())` + índices | ⏳ pendiente |
+| 3 | RLS `(select get_user_role())` + índices | ✅ completado (dev; prod/ jarigym pendientes de aplicar) |
 | 4 | Columnas explícitas (`select("*")` → listas) | ⏳ pendiente |
 | 5 | Paginación server-side en listado de Pagos | ⏳ pendiente |
 | 6 | Storage — comprimir logo/comprobante + delete ext | ⏳ pendiente |
@@ -89,23 +89,37 @@ Este repo vive en 4 proyectos Supabase con esquemas distintos (`db/migrate_db.ps
 
 - **`CONFIG_COLUMNS` está escrito para el esquema crossgym** (las ramas `bolivares`/`bolivares-dev`).
 - jarigym **no se toca aún**: si este código llegara a jarigym sin aplicar 060/061/063/064,
-  el endpoint respondería `42703` → `config: null` (y sin `Cache-Control`). Aplicar esas 4
-  migraciones antes de llevar el código a jarigym.
-- `docs/migraciones.md:21-24` sigue diciendo "pendiente en crossgym-dev": info desactualizada
-  (crossgym-dev ya las tiene; quien falta es jarigym).
+  el endpoint respondería `42703` → `config: null` (y sin `Cache-Control`).
+- Estado por proyecto (sondeo read-only 2026-12-10): crossgym-prod y crossgym-dev en **067**;
+  jarigym-dev y jarigym-prod en **058** → les faltan **059 → 068** en orden.
+  Detalle en `docs/migraciones.md` → "Estado por proyecto".
 
 ---
 
-## Lote 3 — pendiente: RLS + índices (SQL)
+## Lote 3 ✅ — RLS + índices (SQL) — migración `068`
 
 **Problema**: policies con `get_user_role()` evaluada por fila (SECURITY DEFINER no se inlinea) en `payments`, `payment_detail`, `profiles` → miles de subqueries idénticas en seq scans.
-**Archivos**: migraciones `041`, `043` (y las que definan policies sobre esas tablas).
-**Cambio**:
-1. Nueva migración: envolver en `(select get_user_role())` todas las policies que la usen.
-2. Índice `payment_detail(year_number)` — el actual `(month_number, year_number)` no sirve para `WHERE year_number` solo (columna izquierda).
-3. Índice `payments(created_at DESC)` para `ORDER BY created_at`.
-**Usar skill**: `supabase-postgres-best-practices`.
-**Riesgo**: bajo (perf puro, cero cambio de lógica). Requiere aplicar en SQL Editor de Supabase.
+**Migración**: `supabase/migrations/068_rls_get_user_role_inline_e_indices.sql` (idempotente: `DROP POLICY IF EXISTS` + `CREATE INDEX IF NOT EXISTS`).
+1. **11 policies** reescritas con `(select get_user_role())` — mismos nombres y semántica que `041`/`043`:
+   `payments` (view/insert/update/delete), `payment_detail` (view/insert/update/delete), `profiles` (view/insert/update).
+   No se tocan las de `auth.uid()` / `auth.role()`, el `EXISTS` de `payment_detail` ni el `UPDATE profiles ... FROM auth.users` de la 042.
+2. Índice `payment_detail(year_number)` — el actual `(month_number, year_number)` no sirve para `WHERE year_number` solo.
+3. Índice `payments(created_at DESC)` para el `ORDER BY` de los listados.
+
+**Aplicada en crossgym-dev** (psql, 2026-12-10). **Pendiente**: crossgym-prod y jarigym (SQL Editor).
+
+**Evidencia — `EXPLAIN (ANALYZE, BUFFERS)` como rol `authenticated`, crossgym-dev:**
+
+| Consulta | Antes | Después |
+|---|---|---|
+| `get_pagos_por_anio(2026)` | `get_user_role()` en el `Filter` de cada fila (3 bucles) + `Bitmap Heap Scan` con `Filter: year_number = 2026` | `InitPlan 1/2` (evaluación única) + `Index Scan using idx_payment_detail_year` con `Index Cond: (year_number = 2026)` |
+| `payments ORDER BY created_at DESC LIMIT 50` | `get_user_role()` por fila | `InitPlan 1` (una vez) |
+| `profiles LIMIT 50` | `get_user_role()` por fila | `InitPlan 1` (una vez) |
+
+`pg_policies` → 11 policies con `(( SELECT get_user_role() AS get_user_role) = 'super_admin'::text)`;
+`pg_indexes` → `idx_payment_detail_year` + `idx_payments_created_at`.
+La dev tiene solo 3 pagos / 2 perfiles: la mejora es de **plan** (InitPlan + índice), no de milisegundos locales.
+**Riesgo**: bajo (perf puro, cero cambio de lógica). `npm run lint` · `typecheck` · `test` (719) ✅.
 
 ---
 

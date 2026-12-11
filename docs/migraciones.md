@@ -22,3 +22,17 @@
 - **061**: **Superficie y borde** — `gym_config.color_superficie` (default `#111827`) y `gym_config.color_borde` (default `#1E293B`): menú/tarjetas y marcos internos, móvil y PC. **Pendiente de aplicar en crossgym-dev.**
 - **063**: **Datos bancarios BS** — `gym_config.bs_bank_info jsonb` (nullable): datos para pago móvil (banco, cédula, teléfono) y/o transferencia (banco, tipo de cuenta, número de 20 dígitos, titular). Lectura pública (mis pagos, futuro). Aplicar manualmente en Supabase SQL Editor.
 - **064**: **Método de pago por defecto** — `gym_config.default_payment_method` text (nullable, `efectivo | bs | binance`): método preseleccionado en Mis Pagos; NULL = el método activo con la primera activación más antigua. También dropea (defensivo) el índice global `idx_one_active_payment_method` de la 042. Aplicar manualmente en Supabase SQL Editor.
+- **068**: **RLS inline + índices de listado** — envuelve `get_user_role()` en `(select ...)` en 11 policies de `payments`, `payment_detail` y `profiles` (misma semántica, InitPlan en vez de subquery por fila) y crea `payment_detail(year_number)` (para `get_pagos_por_anio`) y `payments(created_at DESC)` (para el `ORDER BY` de los listados). Idempotente (`DROP POLICY IF EXISTS` + `CREATE INDEX IF NOT EXISTS`).
+
+## Estado por proyecto (sondeo 2026-12-10, read-only vía PostgREST)
+
+| Proyecto | Última migración aplicada | Falta |
+|----------|---------------------------|-------|
+| crossgym-prod (`wgzzcpocvqvdtctjdklt`) | 067 (27 columnas en `gym_config`) | 068 |
+| crossgym-dev (`dlusbfepxlmdlfbbypyn`) | 067 | 068 |
+| jarigym-dev (`szcxzabtrpdzwmaevsbh`) | 058 | **059 → 068** (en orden) |
+| jarigym-prod (`uymlacysgbpmfmkidbzy`) | 058 | **059 → 068** (en orden) |
+
+> ⚠️ El código actual (rama `bolivares`/`bolivares-dev`) espera el esquema de crossgym:
+> `GET /api/config/public` pide 27 columnas de `gym_config`. En jarigym respondería
+> `42703` → `config: null` hasta aplicar 060/061/063/064.

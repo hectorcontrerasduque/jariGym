@@ -12,7 +12,7 @@
 | 4 | Columnas explícitas (`select("*")` → listas) | ✅ completado |
 | 5 | Paginación server-side en listado de Pagos | ✅ completado |
 | 6 | Storage — comprimir logo/comprobante + delete ext | ✅ completado |
-| 7 | `/api/health` anti-pausa 7 días | ⏳ pendiente |
+| 7 | `/api/health` anti-pausa 7 días | ✅ completado |
 | 8 | `next/image` cuota (opcional) | ⏳ pendiente |
 
 ## Lote 1 — completado (2026-12-10)
@@ -207,11 +207,14 @@ La dev tiene solo 3 pagos / 2 perfiles: la mejora es de **plan** (InitPlan + ín
 
 ---
 
-## Lote 7 — pendiente: `/api/health`
+## Lote 7 ✅ — `/api/health` anti-pausa (2026-12-11)
 
-- Crear `app/api/health/route.ts` con `SELECT 1` (service role) + `Cache-Control`.
-- Opcional: entrada en `vercel.json` crons o ping externo (UptimeRobot) para anti-pausa 7 días.
-**Riesgo**: bajo.
+- **`app/api/health/route.ts`** (nuevo): `GET` público → consulta mínima `gym_config.select("id", { head: true }).limit(1)` con service role. Responde `{ ok, db: "up" | "down" }` con 200/503 y `Cache-Control: no-store` (cada ping debe tocar la DB; los Route Handlers GET no se cachean por defecto en este Next, así que no hace falta config de segmento).
+- **`vercel.json`**: cron diario `0 5 * * *` para `/api/health` (Hobby permite 2 crons; ya estaba el de notificaciones a las 4). Mantiene despierto el proyecto Supabase Free, que se pausa a los 7 días sin actividad.
+  - Alternativa/complemento: monitor externo (UptimeRobot) apuntando a `/api/health` si se quiere chequear también desde fuera de Vercel.
+- Documentado en `docs/api/openapi.yaml` (tag `health`, schema `Health`) y `docs/api/README.md`.
+- **Verificación**: `lint` ✅ · `typecheck` 0 errores ✅ · `test` 51 archivos / 737 tests ✅ · `next build` ✅ · `npm run docs:api:lint` ✅.
+> Pendiente: desplegar en Vercel para que el cron quede activo; `GET /api/health` en local necesita las variables de Supabase en el entorno del servidor.
 
 ---
 

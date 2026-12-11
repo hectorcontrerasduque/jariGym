@@ -28,6 +28,8 @@ tags:
     description: Confirmación de correo, recuperación de contraseña y alta del dueño.
   - name: config
     description: Configuración del gimnasio y métodos de pago.
+  - name: health
+    description: Estado del servicio (ping a la base de datos).
   - name: miembros
     description: Alta, baja y activación de miembros (solo super_admin).
   - name: migracion
@@ -291,6 +293,28 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
+
+  /api/health:
+    get:
+      tags: [health]
+      operationId: health
+      summary: Estado del servicio con ping a la base de datos (público)
+      description: |
+        Consulta mínima a `gym_config` con service role para mantener el proyecto de Supabase activo
+        (el plan Free se pausa tras 7 días sin actividad) y para monitores externos.
+        `Cache-Control: no-store`: cada petición toca la base de datos.
+      security: []
+      responses:
+        "200":
+          description: Servicio y base de datos operativos.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+        "503":
+          description: La base de datos no respondió.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
 
   /api/miembros:
     post:
@@ -1149,6 +1173,12 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
 
   schemas:
+    Health:
+      type: object
+      required: [ok, db]
+      properties:
+        ok: { type: boolean, description: "true si la base de datos respondió." }
+        db: { type: string, enum: [up, down] }
     Error:
       type: object
       required: [error]

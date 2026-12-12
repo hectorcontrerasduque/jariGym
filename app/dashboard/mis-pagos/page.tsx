@@ -1058,7 +1058,7 @@ function MisPagosContent() {
         {activeTab === "home" && !isSuperAdmin && (
           <Link
             href="/dashboard/reportar-pago"
-            className="group inline-flex w-fit items-center gap-1.5 rounded-full border border-white/20 bg-gradient-to-r from-gym-primary to-gym-secondary animate-gradientShift px-3 py-1.5 text-xs font-semibold text-white shadow-[0_0_15px_rgba(56,189,248,0.45)] transition-transform duration-200 hover:scale-105 active:scale-95"
+            className="group hidden sm:inline-flex w-fit items-center gap-1.5 rounded-full border border-white/20 bg-gradient-to-r from-gym-primary to-gym-secondary animate-gradientShift px-3 py-1.5 text-xs font-semibold text-white shadow-[0_0_15px_rgba(56,189,248,0.45)] transition-transform duration-200 hover:scale-105 active:scale-95"
           >
             <CreditCard className="h-3.5 w-3.5" />
             {messages.misPagos.botonPagar}
@@ -1164,8 +1164,20 @@ function MisPagosContent() {
             <div className="absolute top-6 right-16 w-1.5 h-1.5 bg-gym-secondary rounded-full animate-float" style={{ animationDelay: "0.5s" }} />
             <div className="absolute bottom-4 right-12 w-1 h-1 bg-gym-primary rounded-full animate-float" style={{ animationDelay: "1s" }} />
             <div className="relative z-10">
-              <p className="text-gym-primary text-xs font-medium tracking-widest uppercase mb-1">Bienvenido a</p>
-              <h2 className="text-2xl font-display font-bold text-gym-text neon-text">{gymConfig?.gym_name || "tu gimnasio"}</h2>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-gym-primary text-xs font-medium tracking-widest uppercase mb-1">Bienvenido a</p>
+                  <h2 className="text-2xl font-display font-bold text-gym-text neon-text">{gymConfig?.gym_name || "tu gimnasio"}</h2>
+                </div>
+                <Link
+                  href="/dashboard/reportar-pago"
+                  className="group sm:hidden inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/20 bg-gradient-to-r from-gym-primary to-gym-secondary animate-gradientShift px-3 py-1.5 text-xs font-semibold text-white shadow-[0_0_15px_rgba(56,189,248,0.45)] transition-transform duration-200 hover:scale-105 active:scale-95"
+                >
+                  <CreditCard className="h-3.5 w-3.5" />
+                  {messages.misPagos.botonPagar}
+                  <ArrowRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
+                </Link>
+              </div>
               <p className="text-gym-muted text-sm mt-1">{profile?.full_name || "Miembro"}</p>
               {(gymConfig?.address || gymConfig?.phone_number || gymConfig?.contact_email) && (
                 <div className="flex flex-wrap gap-3 mt-3">

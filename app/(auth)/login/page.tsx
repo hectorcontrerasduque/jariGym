@@ -166,33 +166,12 @@ function LoginForm() {
   }, [migCorreo]);
 
   const isAuthorizedUser = async (userEmail: string, userId: string): Promise<{ authorized: boolean; role?: string }> => {
-    const adminEmail = process.env.NEXT_PUBLIC_ADMIN_EMAIL;
-    const isAdminEmail = adminEmail && userEmail === adminEmail;
-
     const supabase = createClient();
-    let { data: profile } = await supabase
+    const { data: profile } = await supabase
       .from("profiles")
       .select("role, activo, registered")
       .eq("id", userId)
       .single();
-
-    if (!profile && (isAdminEmail || (gymOwnerEmail && userEmail === gymOwnerEmail))) {
-      try {
-        await fetch("/api/auth/ensure-super-admin", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: userEmail, inscription_paid: true }),
-        });
-        const { data: retry } = await supabase
-          .from("profiles")
-          .select("role, activo, registered")
-          .eq("id", userId)
-          .single();
-        if (retry) profile = retry;
-      } catch {
-        // Non-critical: retry failed, continue with existing profile
-      }
-    }
 
     if (!profile) return { authorized: false };
     if (profile.role === "super_admin") {

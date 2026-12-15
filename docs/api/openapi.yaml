@@ -425,14 +425,16 @@ paths:
       operationId: migrarMiembro
       summary: Migra un miembro antiguo (flujo "Ya soy miembro" del login)
       description: |
-        Público (lo usa el login). Busca al miembro en la tabla `migracion`, crea o reutiliza el usuario de Auth y el
-        perfil, y convierte sus meses `pagado`/`suspendido` en pagos + inscripción. Envía correo de bienvenida.
+        Requiere sesión de super_admin (el módulo de migración está inactivo). Busca al miembro en la tabla `migracion`,
+        crea o reutiliza el usuario de Auth y el perfil, y convierte sus meses `pagado`/`suspendido` en pagos + inscripción.
+        Envía correo de bienvenida.
         Solo migra las filas de `migracion` cuyo `correo` coincide con el `correo` enviado; si no coincide, responde 403.
         Si el correo ya está registrado, exige `currentPassword` (prueba de propiedad) antes de asociarle pagos.
         Requisitos: `gym_config` existente y método `efectivo` activo con monto mensual > 0.
         Teléfonos sin `+` se prefijan con `+58`.
         Límite: 5 peticiones cada 20 min por IP.
-      security: []
+      security:
+        - sesion: []
       requestBody:
         required: true
         content:
@@ -474,7 +476,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "401":
-          description: El correo ya está registrado y `currentPassword` no es correcta.
+          description: Sin sesión, o el correo ya está registrado y `currentPassword` no es correcta.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -484,7 +486,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "403":
-          description: El correo no coincide con ningún registro `migracion` del nombre indicado.
+          description: El usuario no es super_admin, o el correo no coincide con ningún registro `migracion` del nombre indicado.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

@@ -28,6 +28,7 @@ export const messages = {
     emailConfirmed: "Correo confirmado. Ya puedes iniciar sesión",
     userNotRegistered: "Este usuario no está registrado o no está activo",
     userSuspended: "Tu cuenta está suspendida. Contacta al administrador.",
+    correoOtroAcceso: "Este correo ya está registrado con otro método de acceso. Inicia sesión como lo hacías antes.",
     googleLoginError: "Error al iniciar sesión con Google",
     emailLoginError: "Error al iniciar sesión",
     invalidCredentials: "Correo o contraseña incorrectos",

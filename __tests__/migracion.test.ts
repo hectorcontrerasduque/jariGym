@@ -14,8 +14,17 @@ const mockSupabase = {
   },
 };
 
+const mockAuthClient = {
+  auth: { getUser: vi.fn() },
+  from: vi.fn(),
+};
+
 vi.mock("@supabase/supabase-js", () => ({
   createClient: vi.fn(() => mockSupabase),
+}));
+
+vi.mock("@/lib/supabase/server", () => ({
+  createClient: vi.fn(async () => mockAuthClient),
 }));
 
 vi.mock("@/lib/services/email/email.service", () => ({
@@ -69,6 +78,33 @@ const baseBody = {
 describe("Migración API", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockAuthClient.auth.getUser.mockResolvedValue({ data: { user: { id: "admin-1" } } });
+    mockAuthClient.from.mockReturnValue(chainReturn({ role: "super_admin" }));
+  });
+
+  it("rechaza si no hay sesión", async () => {
+    mockAuthClient.auth.getUser.mockResolvedValueOnce({ data: { user: null } });
+
+    const req = makeReq(baseBody);
+    const { POST } = await import("@/app/api/migracion/route");
+    const res = await POST(req);
+    await res.json();
+
+    expect(res.status).toBe(401);
+    expect(mockSupabase.auth.admin.createUser).not.toHaveBeenCalled();
+  });
+
+  it("rechaza si el usuario autenticado no es super_admin", async () => {
+    mockAuthClient.from.mockReturnValueOnce(chainReturn({ role: "miembro" }));
+
+    const req = makeReq(baseBody);
+    const { POST } = await import("@/app/api/migracion/route");
+    const res = await POST(req);
+    await res.json();
+
+    expect(res.status).toBe(403);
+    expect(mockSupabase.auth.admin.createUser).not.toHaveBeenCalled();
+    expect(mockSupabase.rpc).not.toHaveBeenCalled();
   });
 
   it("falla si faltan campos obligatorios", { timeout: 15000 }, async () => {

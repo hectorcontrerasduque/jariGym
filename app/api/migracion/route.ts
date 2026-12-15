@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import { messages } from "@/lib/messages";
+import { createClient as createAuthClient } from "@/lib/supabase/server";
 import { sendWelcomeEmail } from "@/lib/services/email/email.service";
 
 import { sanitizeOrFilter } from "@/lib/utils/sanitize";
@@ -15,7 +16,22 @@ export async function POST(request: Request) {
     prefix: "auth",
   });
   if (rateLimitResponse) return rateLimitResponse;
-  
+
+  const authClient = await createAuthClient();
+  const { data: { user } } = await authClient.auth.getUser();
+  if (!user) {
+    return NextResponse.json({ error: messages.toast.noAutenticado }, { status: 401 });
+  }
+
+  const { data: actor } = await authClient
+    .from("profiles")
+    .select("role")
+    .eq("id", user.id)
+    .single();
+  if (actor?.role !== "super_admin") {
+    return NextResponse.json({ error: messages.toast.noAutorizado }, { status: 403 });
+  }
+
   try {
     const { nombreCompleto, phone_number, correo, password, selectedNombre, currentPassword } =
       await request.json();

@@ -2,7 +2,20 @@ import { createClient } from "@/lib/supabase/server";
 import { createClient as createServiceClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import { messages } from "@/lib/messages";
-import { createOrUpdateUser } from "@/lib/services/miembros/profile.service";
+import { evaluarAcceso, type MotivoDenegacion } from "@/lib/features/auth/domain/acceso";
+
+function mensajeDenegacion(motivo: MotivoDenegacion): string {
+  switch (motivo) {
+    case "otra_cuenta":
+      return messages.auth.correoOtroAcceso;
+    case "inactivo":
+      return messages.auth.userSuspended;
+    case "sin_perfil":
+    case "no_registrado":
+    default:
+      return messages.auth.userNotRegistered;
+  }
+}
 
 export async function GET(request: Request) {
   const { searchParams, origin } = new URL(request.url);
@@ -17,120 +30,66 @@ export async function GET(request: Request) {
     return NextResponse.redirect(`${origin}/login?error=${encodeURIComponent(errorDescription || error)}`);
   }
 
-  if (code) {
-    try {
-      const supabase = await createClient();
-      const { data: { user }, error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
-
-      if (exchangeError || !user) {
-        return NextResponse.redirect(`${origin}/login?error=${encodeURIComponent("auth_failed")}`);
-      }
-
-      if (next === "/login") {
-        await supabase.auth.signOut();
-        const msg = encodeURIComponent(messages.auth.emailConfirmed);
-        return NextResponse.redirect(`${origin}/login?message=${msg}`);
-      }
-
-      const avatarUrl = user.user_metadata?.avatar_url || user.user_metadata?.picture || null;
-      const email = user.email || null;
-
-      const adminEmail = process.env.NEXT_PUBLIC_ADMIN_EMAIL;
-      const isAdminByEmail = adminEmail && user.email === adminEmail;
-
-      const serviceSupabase = createServiceClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.SUPABASE_SERVICE_ROLE_KEY!
-      );
-
-      const { data: gymConfig } = await supabase
-        .from("gym_config")
-        .select("owner_email")
-        .limit(1)
-        .maybeSingle();
-
-      const isGymOwner = gymConfig?.owner_email && user.email?.toLowerCase() === gymConfig.owner_email.toLowerCase();
-
-      let { data: profile } = await serviceSupabase
-        .from("profiles")
-        .select("role, activo, registered")
-        .eq("id", user.id)
-        .single();
-
-      if (isAdminByEmail || isGymOwner) {
-        if (profile && profile.role !== "super_admin") {
-          await serviceSupabase
-            .from("profiles")
-            .update({ role: "super_admin", registered: true, activo: true })
-            .eq("id", user.id);
-          profile.role = "super_admin";
-          profile.registered = true;
-        }
-
-        if (!profile) {
-          try {
-            await createOrUpdateUser(serviceSupabase, {
-              email: user.email || "",
-              full_name: user.user_metadata?.full_name || user.email || "",
-              avatar_url: avatarUrl,
-              role: "super_admin",
-              sendWelcome: true,
-              isOAuth: true,
-            });
-
-            const { data: retry } = await serviceSupabase
-              .from("profiles")
-              .select("role, activo, registered")
-              .eq("id", user.id)
-              .single();
-            if (retry) profile = retry;
-          } catch {
-            await supabase.auth.signOut();
-            const msg = encodeURIComponent(messages.auth.userNotRegistered);
-            return NextResponse.redirect(`${origin}/login?error=${msg}`);
-          }
-        }
-      }
-
-      if (!profile) {
-        await serviceSupabase.auth.admin.deleteUser(user.id);
-        await supabase.auth.signOut();
-        const msg = encodeURIComponent(messages.auth.userNotRegistered);
-        return NextResponse.redirect(`${origin}/login?error=${msg}`);
-      }
-
-      const isAdmin = isAdminByEmail || profile.role === "super_admin";
-      const isActiveMember = profile.activo !== false && profile.registered === true && profile.role === "miembro";
-
-      if (!isAdmin && !isActiveMember) {
-        await supabase.auth.signOut();
-        const msg = encodeURIComponent(messages.auth.userSuspended);
-        return NextResponse.redirect(`${origin}/login?error=${msg}`);
-      }
-
-      const updates: Record<string, unknown> = {};
-      if (avatarUrl) updates.avatar_url = avatarUrl;
-      if (email) updates.email = email;
-
-      if (Object.keys(updates).length > 0) {
-        await serviceSupabase
-          .from("profiles")
-          .update(updates)
-          .eq("id", user.id);
-      }
-
-      const redirectPath = isAdmin ? next : (next === "/dashboard" ? "/dashboard/mis-pagos" : next);
-
-      if (isAdmin && !gymConfig && redirectPath === "/dashboard") {
-        return NextResponse.redirect(`${origin}/dashboard/configuracion`);
-      }
-
-      return NextResponse.redirect(`${origin}${redirectPath}`);
-
-    } catch {
-      return NextResponse.redirect(`${origin}/login?error=${encodeURIComponent("auth_callback_error")}`);
-    }
+  if (!code) {
+    return NextResponse.redirect(`${origin}/login?error=${encodeURIComponent("auth_failed")}`);
   }
 
-  return NextResponse.redirect(`${origin}/login?error=${encodeURIComponent("auth_failed")}`);
+  try {
+    const supabase = await createClient();
+    const { data: { user }, error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
+
+    if (exchangeError || !user?.email) {
+      return NextResponse.redirect(`${origin}/login?error=${encodeURIComponent("auth_failed")}`);
+    }
+
+    if (next === "/login") {
+      await supabase.auth.signOut();
+      const msg = encodeURIComponent(messages.auth.emailConfirmed);
+      return NextResponse.redirect(`${origin}/login?message=${msg}`);
+    }
+
+    const serviceSupabase = createServiceClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.SUPABASE_SERVICE_ROLE_KEY!
+    );
+
+    const { data: profile } = await serviceSupabase
+      .from("profiles")
+      .select("id, role, activo, registered")
+      .eq("email", user.email.toLowerCase())
+      .maybeSingle();
+
+    const acceso = evaluarAcceso(profile, user.id);
+
+    if (!acceso.permitido) {
+      await supabase.auth.signOut();
+      const msg = encodeURIComponent(mensajeDenegacion(acceso.motivo));
+      return NextResponse.redirect(`${origin}/login?error=${msg}`);
+    }
+
+    const avatarUrl = user.user_metadata?.avatar_url || user.user_metadata?.picture || null;
+    if (avatarUrl) {
+      await serviceSupabase
+        .from("profiles")
+        .update({ avatar_url: avatarUrl })
+        .eq("id", user.id);
+    }
+
+    const redirectPath = acceso.esSuperAdmin ? next : (next === "/dashboard" ? "/dashboard/mis-pagos" : next);
+
+    if (acceso.esSuperAdmin && redirectPath === "/dashboard") {
+      const { data: gymConfig } = await supabase
+        .from("gym_config")
+        .select("id")
+        .limit(1)
+        .maybeSingle();
+      if (!gymConfig) {
+        return NextResponse.redirect(`${origin}/dashboard/configuracion`);
+      }
+    }
+
+    return NextResponse.redirect(`${origin}${redirectPath}`);
+  } catch {
+    return NextResponse.redirect(`${origin}/login?error=${encodeURIComponent("auth_callback_error")}`);
+  }
 }

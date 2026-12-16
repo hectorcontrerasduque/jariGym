@@ -204,8 +204,11 @@ export default function ConfiguracionPage() {
       setConfig((prev) => ({ ...prev, default_payment_method: seleccionMetodoDefault }));
       showToast(messages.toast.configuracionGuardada, "success");
       window.dispatchEvent(new Event("config:updated"));
-    } catch {
-      showToast(messages.toast.configuracionError, "error");
+    } catch (err) {
+      showToast(
+        err instanceof Error && err.message ? err.message : messages.toast.configuracionError,
+        "error"
+      );
     } finally {
       setSaving(false);
     }

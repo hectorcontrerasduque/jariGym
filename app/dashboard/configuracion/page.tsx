@@ -94,8 +94,12 @@ export default function ConfiguracionPage() {
         const supabase = createClient();
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) { router.replace("/login"); return; }
-        const { data: profile } = await supabase.from("profiles").select("role, email").eq("id", user.id).single();
-        if (profile?.role !== "super_admin") { router.replace("/dashboard"); return; }
+        const { data: profile } = await supabase.from("profiles").select("role, email").eq("id", user.id).maybeSingle();
+        const esTecnico =
+          !!process.env.NEXT_PUBLIC_ADMIN_EMAIL &&
+          user.email?.toLowerCase() === process.env.NEXT_PUBLIC_ADMIN_EMAIL.toLowerCase();
+        // El técnico sin perfil puede entrar para hacer el bootstrap de configuración.
+        if (profile?.role !== "super_admin" && !(!profile && esTecnico)) { router.replace("/dashboard"); return; }
         const res = await fetch("/api/config/public");
         const { config: cfg } = await res.json();
         const level = getAdminLevel(user.email, cfg?.owner_email || null, process.env.NEXT_PUBLIC_ADMIN_EMAIL);
@@ -191,6 +195,11 @@ export default function ConfiguracionPage() {
             cambios: guardado.ownerChanges ?? [],
           }),
         }).catch(() => {});
+      }
+      if (guardado.tecnicoProvisionado === true) {
+        showToast(messages.toast.configuracionGuardada, "success");
+        window.setTimeout(() => window.location.reload(), 800);
+        return;
       }
       setConfig((prev) => ({ ...prev, default_payment_method: seleccionMetodoDefault }));
       showToast(messages.toast.configuracionGuardada, "success");

@@ -12,6 +12,7 @@ import { Loader } from "@/components/ui/loader";
 import { authService } from "@/lib/services/auth/auth.service";
 import { migracionService, type MigracionRecord } from "@/lib/services/migracion/migracion.service";
 import { createClient } from "@/lib/supabase/client";
+import { mensajeErrorAuth } from "@/lib/features/auth/domain/errores";
 import { Dumbbell, CheckCircle, Mail, Zap } from "lucide-react";
 
 import { messages } from "@/lib/messages";
@@ -79,7 +80,8 @@ function LoginForm() {
         window.history.replaceState(null, "", window.location.pathname);
       }
     }
-    return err ? decodeURIComponent(err) : "";
+    const raw = err ? decodeURIComponent(err) : "";
+    return mensajeErrorAuth(raw) ?? "";
   }, [searchParams]);
 
   // Handle URL params and hash errors - run once on mount
@@ -165,7 +167,7 @@ function LoginForm() {
     return () => clearTimeout(timeout);
   }, [migCorreo]);
 
-  const isAuthorizedUser = async (userEmail: string, userId: string): Promise<{ authorized: boolean; role?: string }> => {
+  const isAuthorizedUser = async (userEmail: string, userId: string): Promise<{ authorized: boolean; role?: string; sinPerfil?: boolean }> => {
     const supabase = createClient();
     const { data: profile } = await supabase
       .from("profiles")
@@ -173,7 +175,13 @@ function LoginForm() {
       .eq("id", userId)
       .single();
 
-    if (!profile) return { authorized: false };
+    if (!profile) {
+      const esTecnico =
+        !!process.env.NEXT_PUBLIC_ADMIN_EMAIL &&
+        userEmail.toLowerCase() === process.env.NEXT_PUBLIC_ADMIN_EMAIL.toLowerCase();
+      if (esTecnico) return { authorized: true, role: "super_admin", sinPerfil: true };
+      return { authorized: false };
+    }
     if (profile.role === "super_admin") {
       if (gymOwnerEmail && userEmail === gymOwnerEmail && profile.role !== "super_admin") {
         await supabase
@@ -215,7 +223,7 @@ function LoginForm() {
       const result = await authService.signInWithEmail(email, password);
       const userId = result.user?.id;
       if (userId) {
-        const { authorized, role } = await isAuthorizedUser(result.user?.email || "", userId);
+        const { authorized, role, sinPerfil } = await isAuthorizedUser(result.user?.email || "", userId);
         if (!authorized) {
           const supabase = createClient();
           await supabase.auth.signOut();
@@ -224,7 +232,9 @@ function LoginForm() {
           return;
         }
         const isAdmin = role === "super_admin";
-        router.push(isAdmin ? "/dashboard" : "/dashboard/mis-pagos?tab=home");
+        router.push(
+          sinPerfil ? "/dashboard/configuracion" : isAdmin ? "/dashboard" : "/dashboard/mis-pagos?tab=home"
+        );
       }
     } catch (err) {
       showToast(mapAuthError(err instanceof Error ? err.message : String(err)), "error");

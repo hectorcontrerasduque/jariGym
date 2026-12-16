@@ -46,4 +46,23 @@ describe("evaluarAcceso (login OAuth)", () => {
       motivo: "inactivo",
     });
   });
+
+  it("técnico sin perfil → permitido para hacer el bootstrap de configuración", () => {
+    expect(evaluarAcceso(null, "u1", { esTecnico: true })).toEqual({
+      permitido: true,
+      esSuperAdmin: true,
+      sinPerfil: true,
+    });
+  });
+
+  it("sin perfil y sin ser técnico → sin_perfil", () => {
+    expect(evaluarAcceso(null, "u1", { esTecnico: false })).toEqual({ permitido: false, motivo: "sin_perfil" });
+  });
+
+  it("técnico con perfil ajeno (mismo correo, otro id) → otra_cuenta", () => {
+    expect(evaluarAcceso(miembro, "otro-id", { esTecnico: true })).toEqual({
+      permitido: false,
+      motivo: "otra_cuenta",
+    });
+  });
 });

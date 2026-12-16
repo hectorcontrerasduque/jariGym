@@ -392,3 +392,31 @@ export async function createOrUpdateUser(
     isNewAuthUser,
   };
 }
+
+export interface EnsureAuthUserResult {
+  id: string;
+  created: boolean;
+  password?: string;
+}
+
+export async function ensureAuthUser(
+  supabase: SupabaseClient,
+  params: { email: string; full_name?: string }
+): Promise<EnsureAuthUserResult> {
+  const emailLower = params.email.toLowerCase().trim();
+
+  const { data: existentes } = await supabase.auth.admin.listUsers({ page: 1, perPage: 1000 });
+  const encontrado = existentes?.users?.find((u) => u.email?.toLowerCase() === emailLower);
+  if (encontrado) return { id: encontrado.id, created: false };
+
+  const password = `${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}A1!`;
+  const { data, error } = await supabase.auth.admin.createUser({
+    email: emailLower,
+    password,
+    email_confirm: true,
+    user_metadata: { full_name: params.full_name || emailLower },
+  });
+
+  if (error || !data?.user) throw new Error("auth_user_create_failed");
+  return { id: data.user.id, created: true, password };
+}

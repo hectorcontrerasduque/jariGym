@@ -3,6 +3,7 @@ import { createClient as createServiceClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import { messages } from "@/lib/messages";
 import { evaluarAcceso, type MotivoDenegacion } from "@/lib/features/auth/domain/acceso";
+import { mensajeErrorAuth } from "@/lib/features/auth/domain/errores";
 
 function mensajeDenegacion(motivo: MotivoDenegacion): string {
   switch (motivo) {
@@ -27,7 +28,8 @@ export async function GET(request: Request) {
   const errorDescription = searchParams.get("error_description");
 
   if (error) {
-    return NextResponse.redirect(`${origin}/login?error=${encodeURIComponent(errorDescription || error)}`);
+    const msg = mensajeErrorAuth(errorDescription || error) || error;
+    return NextResponse.redirect(`${origin}/login?error=${encodeURIComponent(msg)}`);
   }
 
   if (!code) {
@@ -59,7 +61,11 @@ export async function GET(request: Request) {
       .eq("email", user.email.toLowerCase())
       .maybeSingle();
 
-    const acceso = evaluarAcceso(profile, user.id);
+    const acceso = evaluarAcceso(profile, user.id, {
+      esTecnico:
+        !!process.env.NEXT_PUBLIC_ADMIN_EMAIL &&
+        user.email.toLowerCase() === process.env.NEXT_PUBLIC_ADMIN_EMAIL.toLowerCase(),
+    });
 
     if (!acceso.permitido) {
       await supabase.auth.signOut();
@@ -68,7 +74,7 @@ export async function GET(request: Request) {
     }
 
     const avatarUrl = user.user_metadata?.avatar_url || user.user_metadata?.picture || null;
-    if (avatarUrl) {
+    if (avatarUrl && profile) {
       await serviceSupabase
         .from("profiles")
         .update({ avatar_url: avatarUrl })
@@ -76,6 +82,10 @@ export async function GET(request: Request) {
     }
 
     const redirectPath = acceso.esSuperAdmin ? next : (next === "/dashboard" ? "/dashboard/mis-pagos" : next);
+
+    if (acceso.sinPerfil) {
+      return NextResponse.redirect(`${origin}/dashboard/configuracion`);
+    }
 
     if (acceso.esSuperAdmin && redirectPath === "/dashboard") {
       const { data: gymConfig } = await supabase

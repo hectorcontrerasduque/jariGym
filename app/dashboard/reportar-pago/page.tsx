@@ -14,6 +14,7 @@ import { datosPagoBs } from "@/lib/features/pagos/domain/banco";
 import { pendienteUsd, type CoberturaGrupo } from "@/lib/features/pagos/domain/cobertura";
 import { miembrosService } from "@/lib/services/miembros/miembros.service";
 import { createClient } from "@/lib/supabase/client";
+import { fetchConfigPublica } from "@/lib/features/config/public-client";
 import { CheckCircle, DollarSign, User, FileText, Gift, Calendar, ArrowLeft, AlertTriangle, Send } from "lucide-react";
 import { getMonthName, formatCurrency } from "@/lib/utils";
 import { Loader } from "@/components/ui/loader";
@@ -163,10 +164,9 @@ function ReportarPagoForm() {
           }
         }
 
-        const res = await fetch("/api/config/public");
-        const { config, metodos } = await res.json();
+        const { config, metodos } = await fetchConfigPublica();
         if (!cancelled) setGymConfig(config);
-        if (!cancelled) setMetodosPago(dedupeMetodos(metodos as PaymentMethod[]));
+        if (!cancelled) setMetodosPago(dedupeMetodos(metodos));
       } catch {
         if (!cancelled) showToast(messages.toast.errorCargaDatos, "error");
       } finally {

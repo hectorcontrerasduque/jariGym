@@ -9,6 +9,7 @@ import { METODOS_PAGO_DEFAULT } from "@/lib/services/config/config.service";
 import { dedupeMetodos, metodoPorDefecto } from "@/lib/features/pagos/domain/metodos";
 import { BS_BANK_INFO_DEFAULT, validarBsBankInfo } from "@/lib/services/config/bank-info";
 import { createClient } from "@/lib/supabase/client";
+import { fetchConfigPublica } from "@/lib/features/config/public-client";
 import { comprimirImagen, extensionDeImagen } from "@/lib/features/pagos/comprimir-imagen";
 import { Save, Building2, User, CreditCard, Upload, Dumbbell, Trash2, Landmark, Palette, X } from "lucide-react";
 import { showToast } from "@/components/ui/toast";
@@ -90,58 +91,49 @@ export default function ConfiguracionPage() {
   }, [config.default_payment_method, metodosActivos, metodosRaw]);
 
   useEffect(() => {
-    const checkAccess = async () => {
+    const iniciar = async () => {
       try {
         const supabase = createClient();
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) { router.replace("/login"); return; }
-        const { data: profile } = await supabase.from("profiles").select("role, email").eq("id", user.id).maybeSingle();
+
+        const [{ data: profile }, configPublica] = await Promise.all([
+          supabase.from("profiles").select("role, email").eq("id", user.id).maybeSingle(),
+          fetchConfigPublica(),
+        ]);
+
         const esTecnico =
           !!process.env.NEXT_PUBLIC_ADMIN_EMAIL &&
           user.email?.toLowerCase() === process.env.NEXT_PUBLIC_ADMIN_EMAIL.toLowerCase();
         // El técnico sin perfil puede entrar para hacer el bootstrap de configuración.
         if (profile?.role !== "super_admin" && !(!profile && esTecnico)) { router.replace("/dashboard"); return; }
+
+        const level = getAdminLevel(user.email, configPublica.config?.owner_email || null, process.env.NEXT_PUBLIC_ADMIN_EMAIL);
+        if (!isFullAdmin(level)) { router.replace("/dashboard"); return; }
+
         setSinPerfil(!profile);
-      const res = await fetch("/api/config/public", { cache: "no-store" });
-        const { config: cfg } = await res.json();
-        const level = getAdminLevel(user.email, cfg?.owner_email || null, process.env.NEXT_PUBLIC_ADMIN_EMAIL);
-        if (!isFullAdmin(level)) { router.replace("/dashboard"); }
+        setConfig(configPublica.config ?? {});
+        setMetodosRaw(configPublica.metodos);
+        setMetodos(buildMetodosState(configPublica.metodos));
       } catch {
-        router.replace("/dashboard");
+        showToast(messages.toast.errorCargaDatos, "error");
+      } finally {
+        setLoading(false);
+      }
+
+      // Tasa BCV para la tarjeta de Bolívares (mejor esfuerzo: no bloquea ni avisa)
+      try {
+        const resTasas = await fetch("/api/tasas");
+        if (resTasas.ok) {
+          const body = (await resTasas.json()) as { tasas?: TasaFila[] };
+          setTasas(body.tasas || []);
+        }
+      } catch {
+        // sin red queda sin tasa; la modal permite reintentar
       }
     };
-    checkAccess();
+    iniciar();
   }, [router]);
-
-  const loadData = async () => {
-    try {
-      const res = await fetch("/api/config/public");
-      const { config: configData, metodos: metodosData } = await res.json();
-      if (configData) setConfig(configData);
-      setMetodosRaw(Array.isArray(metodosData) ? metodosData : []);
-      setMetodos(buildMetodosState(metodosData));
-    } catch {
-      showToast(messages.toast.errorCargaDatos, "error");
-    } finally {
-      setLoading(false);
-    }
-
-    // Tasa BCV para la tarjeta de Bolívares (mejor esfuerzo: no bloquea ni avisa)
-    try {
-      const resTasas = await fetch("/api/tasas");
-      if (resTasas.ok) {
-        const body = (await resTasas.json()) as { tasas?: TasaFila[] };
-        setTasas(body.tasas || []);
-      }
-    } catch {
-      // sin red queda sin tasa; la modal permite reintentar
-    }
-  };
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    loadData();
-  }, []);
 
   const handleSaveConfig = async () => {
     const enabledMetodos = metodos.filter((m) => m.is_active);
@@ -203,7 +195,11 @@ export default function ConfiguracionPage() {
         window.setTimeout(() => window.location.reload(), 800);
         return;
       }
-      setConfig((prev) => ({ ...prev, default_payment_method: seleccionMetodoDefault }));
+      if (guardado.config) setConfig(guardado.config);
+      if (Array.isArray(guardado.metodos)) {
+        setMetodosRaw(guardado.metodos);
+        setMetodos(buildMetodosState(guardado.metodos));
+      }
       showToast(messages.toast.configuracionGuardada, "success");
       window.dispatchEvent(new Event("config:updated"));
     } catch (err) {

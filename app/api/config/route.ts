@@ -5,6 +5,7 @@ import { messages } from "@/lib/messages";
 import { getAdminLevel, isFullAdmin } from "@/lib/admin-level";
 import { ensureAuthUser } from "@/lib/services/miembros/profile.service";
 import { sendWelcomeEmail } from "@/lib/services/email/email.service";
+import { CONFIG_COLUMNS, METODOS_COLUMNS } from "@/lib/features/config/columnas";
 
 // El guardado de Config escribe en varias tablas (profiles del tecnico/dueño,
 // gym_config y gym_config_payment_methods). Todas esas escrituras van en la RPC
@@ -106,22 +107,22 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: rpcError.message }, { status: 400 });
     }
 
+    const [{ data: configGuardada }, { data: metodosGuardados }] = await Promise.all([
+      serviceSupabase.from("gym_config").select(CONFIG_COLUMNS).limit(1).maybeSingle(),
+      serviceSupabase.from("gym_config_payment_methods").select(METODOS_COLUMNS).order("payment_method"),
+    ]);
+
     if (ownerAuthCreated && ownerPassword && ownerEmail) {
       try {
-        const { data: cfg } = await serviceSupabase
-          .from("gym_config")
-          .select("gym_name, logo_url, address")
-          .limit(1)
-          .maybeSingle();
         await sendWelcomeEmail(
           ownerEmail,
           ownerEmail,
           ownerPassword,
-          cfg?.gym_name || "Gym",
-          cfg?.logo_url || null,
+          configGuardada?.gym_name || "Gym",
+          configGuardada?.logo_url || null,
           undefined,
           false,
-          cfg?.address || undefined
+          configGuardada?.address || undefined
         );
       } catch {
         // best-effort: la config ya se guardo
@@ -153,7 +154,14 @@ export async function POST(request: Request) {
     const ownerCreated = anteriorOwnerEmail === "" && nuevoOwnerEmail !== "";
     const tecnicoProvisionado = (rpcData as { tecnico_creado?: boolean } | null)?.tecnico_creado === true;
 
-    return NextResponse.json({ success: true, ownerChanges, ownerCreated, tecnicoProvisionado });
+    return NextResponse.json({
+      success: true,
+      ownerChanges,
+      ownerCreated,
+      tecnicoProvisionado,
+      config: configGuardada ?? null,
+      metodos: metodosGuardados ?? [],
+    });
   } catch (err) {
     const msg = err instanceof Error ? err.message : messages.toast.errorGenerico;
     return NextResponse.json({ error: msg }, { status: 500 });

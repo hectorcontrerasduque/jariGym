@@ -8,6 +8,7 @@ import {
   estadoPermiso,
   pushSoportado,
 } from "@/lib/features/push/dispositivo";
+import { fetchConfigPublica } from "@/lib/features/config/public-client";
 
 const CLAVE_INTENTO = "push_auto_intentado";
 
@@ -40,8 +41,7 @@ export function AutoSuscripcionMiembro() {
       }
 
       try {
-        const res = await fetch("/api/config/public");
-        const { config } = await res.json();
+        const { config } = await fetchConfigPublica();
         if (!config?.push_enabled) return;
       } catch {
         return; // sin gate confirmado no se intenta (y no se marca el intento)

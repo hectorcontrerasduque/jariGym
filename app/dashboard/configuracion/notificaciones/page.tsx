@@ -22,6 +22,7 @@ import { confirmar } from "@/components/ui/confirm";
 import { Loader } from "@/components/ui/loader";
 import { messages } from "@/lib/messages";
 import { horarioNotificaciones } from "@/lib/features/notificaciones/horario";
+import { fetchConfigPublica } from "@/lib/features/config/public-client";
 import type { GymConfig, NotificacionConfig, NotificacionLog } from "@/lib/types";
 
 const tipoLabels: Record<string, { label: string; icon: React.ReactNode; desc: string }> = {
@@ -64,7 +65,7 @@ export default function NotificacionesPage() {
   useEffect(() => {
     let active = true;
     Promise.all([
-      fetch("/api/config/public").then((r) => r.json()).then(({ config }) => config as GymConfig | null),
+      fetchConfigPublica().then(({ config }) => config),
       notificacionesService.getNotificacionesConfig(),
       notificacionesService.getHistorial(4),
     ])

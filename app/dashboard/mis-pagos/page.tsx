@@ -20,6 +20,7 @@ import {
 import type { MesConCobertura } from "@/lib/features/pagos/domain/types";
 import { parseNumero } from "@/lib/features/pagos/ocr";
 import { createClient } from "@/lib/supabase/client";
+import { fetchConfigPublica } from "@/lib/features/config/public-client";
 import { formatCurrency, formatDate, getMonthName, getDiaCobro } from "@/lib/utils";
 import { CreditCard, CheckCircle, Clock, Calendar, Eye, Trash2, FileText, Plus, Search, Gift, AlertTriangle, ChevronDown, ChevronRight, X, Save, Phone, Mail, MapPin, XCircle, BellRing, Landmark, Upload, ArrowRight } from "lucide-react";
 import { showToast } from "@/components/ui/toast";
@@ -275,10 +276,9 @@ function MisPagosContent() {
 
     // 3. Cargar config + métodos via API route
     try {
-      const res = await fetch("/api/config/public");
-      const { config: cfg, metodos } = await res.json();
+      const { config: cfg, metodos } = await fetchConfigPublica();
       config = cfg;
-      setMetodosPago(dedupeMetodos(metodos as PaymentMethod[]));
+      setMetodosPago(dedupeMetodos(metodos));
     } catch {
       config = null;
     }

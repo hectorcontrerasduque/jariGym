@@ -6,6 +6,7 @@ import Image from "next/image";
 import { Suspense } from "react";
 import { cn } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/client";
+import { fetchConfigPublica } from "@/lib/features/config/public-client";
 import { useEffect, useState } from "react";
 import { Avatar } from "@/components/ui/avatar";
 import { LogOut, Dumbbell, User, Home, Settings } from "lucide-react";
@@ -67,11 +68,9 @@ export function Sidebar() {
   }, [profile, pathname, router]);
 
   useEffect(() => {
-    const getGymConfig = async (fresco = false) => {
+    const getGymConfig = async () => {
       try {
-        const url = fresco ? `/api/config/public?t=${Date.now()}` : "/api/config/public";
-        const res = await fetch(url);
-        const { config } = await res.json();
+        const { config } = await fetchConfigPublica();
         if (config) {
           setHasConfig(true);
           if (config.gym_name) setGymName(config.gym_name);
@@ -85,9 +84,9 @@ export function Sidebar() {
         setHasConfig(false);
       }
     };
-    void getGymConfig(true);
+    void getGymConfig();
 
-    const handleConfigUpdated = () => void getGymConfig(true);
+    const handleConfigUpdated = () => void getGymConfig();
     window.addEventListener("config:updated", handleConfigUpdated);
     return () => window.removeEventListener("config:updated", handleConfigUpdated);
   }, []);

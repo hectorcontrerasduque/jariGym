@@ -12,6 +12,7 @@ import { miembrosService } from "@/lib/services/miembros/miembros.service";
 import { PROFILE_COLUMNS } from "@/lib/services/miembros/columnas";
 import { formatDate, formatCurrency } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/client";
+import { fetchConfigPublica } from "@/lib/features/config/public-client";
 import { Users, Search, Plus, Settings, Save, Pencil, ChevronDown, ChevronUp, CreditCard } from "lucide-react";
 import { Loader } from "@/components/ui/loader";
 import { Pagination } from "@/components/ui/pagination";
@@ -80,8 +81,7 @@ export default function MiembrosPage() {
 
       if (profile?.role === "super_admin") {
         try {
-          const res = await fetch("/api/config/public");
-          const { config } = await res.json();
+          const { config } = await fetchConfigPublica();
           setAdminLevel(getAdminLevel(user.email, config?.owner_email || null, process.env.NEXT_PUBLIC_ADMIN_EMAIL));
         } catch {}
       }
@@ -92,7 +92,7 @@ export default function MiembrosPage() {
     const [{ data, count }, statsData, configRes] = await Promise.all([
       miembrosService.listarPaginated({ from, to, search: busqueda || undefined }),
       miembrosService.stats(),
-      fetch("/api/config/public").then((r) => r.json()),
+      fetchConfigPublica(),
     ]);
     setMiembros(data);
     pagination.setTotalItems(count);
@@ -126,7 +126,7 @@ export default function MiembrosPage() {
         const [pageResult, statsData, configRes] = await Promise.all([
           fetchPage(1, pagination.pageSize, ""),
           miembrosService.stats(),
-          fetch("/api/config/public").then((r) => r.json()),
+          fetchConfigPublica(),
         ]);
         if (!cancelled) {
           setMiembros(pageResult.data);

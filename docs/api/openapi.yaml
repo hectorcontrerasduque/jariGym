@@ -245,6 +245,7 @@ paths:
         (`id`, `created_at`, `updated_at`, `created_by`, `updated_by`).
         Si llega `metodos`: cierra (`is_active=false`, `effective_to=hoy`) los métodos activos e inserta una fila
         versionada por cada método marcado como activo. Un fallo al guardar los métodos responde 500 (no success silencioso).
+        En el 200 devuelve además `config` y `metodos` releídos de la BD (la verdad persistida, sin caché).
       security:
         - sesion: []
       requestBody:

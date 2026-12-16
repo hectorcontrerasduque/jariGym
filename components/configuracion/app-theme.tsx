@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { fetchConfigPublica } from "@/lib/features/config/public-client";
 
 /** Valores hardcodeados actuales del tema (app/globals.css @theme). */
 export const TEMA_DEFAULT = {
@@ -50,19 +51,16 @@ export function aplicarTema(config: TemaConfig | null | undefined) {
  */
 export default function AppTheme() {
   useEffect(() => {
-    const aplicar = async (fresco: boolean) => {
+    const aplicar = async () => {
       try {
-        const url = fresco ? `/api/config/public?t=${Date.now()}` : "/api/config/public";
-        const res = await fetch(url);
-        if (!res.ok) return;
-        const body = (await res.json()) as { config: TemaConfig | null };
-        aplicarTema(body.config);
+        const { config } = await fetchConfigPublica();
+        aplicarTema(config);
       } catch {
         // sin red o error → CSS hardcodeado
       }
     };
-    const alActualizarConfig = () => void aplicar(true);
-    void aplicar(false);
+    const alActualizarConfig = () => void aplicar();
+    void aplicar();
     window.addEventListener("config:updated", alActualizarConfig);
     return () => window.removeEventListener("config:updated", alActualizarConfig);
   }, []);

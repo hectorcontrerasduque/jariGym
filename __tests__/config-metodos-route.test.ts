@@ -136,6 +136,24 @@ describe("POST /api/config — guardado transaccional (RPC)", () => {
     expect(rpcPayload().p_owner_id).toBeNull();
   });
 
+  it("devuelve la config y los métodos persistidos en la respuesta (fidelidad de la BD)", async () => {
+    preparar();
+    serviceFake.on("gym_config", "select").reply({
+      data: { id: "cfg1", gym_name: "CrossGym Guardado", owner_email: "owner@gym.com" },
+    });
+    serviceFake.on("gym_config_payment_methods", "select").reply({
+      data: [{ payment_method: "efectivo", is_active: true, amount_monthly: 10 }],
+    });
+
+    const { status, body } = await guardar([metodo("efectivo", true)]);
+
+    expect(status).toBe(200);
+    expect(body.config.gym_name).toBe("CrossGym Guardado");
+    expect(body.metodos).toHaveLength(1);
+    expect(body.metodos[0].payment_method).toBe("efectivo");
+    expect(serviceFake.callsTo("gym_config", "select")).toHaveLength(3);
+  });
+
   it("si la RPC falla, borra el auth user del dueño creado en este request", async () => {
     authFake.setUser({ id: "admin-1", email: "owner@gym.com" });
     authFake.on("profiles", "select").reply({ data: { role: "super_admin" } });

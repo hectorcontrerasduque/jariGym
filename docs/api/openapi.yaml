@@ -69,6 +69,29 @@ paths:
             Location: { schema: { type: string } }
         "429": { $ref: "#/components/responses/RateLimited" }
 
+  /api/auth/bootstrap-tecnico:
+    post:
+      tags: [auth]
+      operationId: bootstrapTecnico
+      summary: Asegura el auth user del superadmin técnico (sin crear profiles)
+      description: |
+        Lo llama el login antes de Google para que la primera vez exista el auth user del técnico
+        aunque el signup público esté desactivado. No recibe entrada: el único correo posible es
+        `NEXT_PUBLIC_ADMIN_EMAIL`. Idempotente y no crea profile (lo crea la RPC de Config al guardar).
+        Límite: 5 peticiones cada 20 min por IP (prefijo `auth`).
+      security: []
+      responses:
+        "200":
+          description: Auth user asegurado, o no-op si no hay correo técnico configurado.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Error" }
+
   /api/auth/ensure-super-admin:
     post:
       tags: [auth]

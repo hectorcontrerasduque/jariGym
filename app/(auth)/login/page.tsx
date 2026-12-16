@@ -199,6 +199,8 @@ function LoginForm() {
   const handleGoogleLogin = async () => {
     setLoading(true);
     try {
+      // Primer login del técnico: asegura su auth user aunque el signup esté apagado.
+      await fetch("/api/auth/bootstrap-tecnico", { method: "POST" }).catch(() => {});
       await authService.signInWithGoogle();
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : messages.auth.googleLoginError, "error");

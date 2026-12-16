@@ -98,6 +98,7 @@ export async function createOrUpdateUser(
     isOAuth?: boolean;
     gymName?: string;
     gymLogo?: string | null;
+    actorId?: string;
   }
 ): Promise<CreateUserResult> {
   // Creating a user requires email and name. Updating an existing profile by id
@@ -232,6 +233,7 @@ export async function createOrUpdateUser(
     if (params.inscription_date !== undefined) profileUpdates.inscription_date = params.inscription_date;
     if (params.start_date !== undefined) profileUpdates.start_date = params.start_date;
     if (params.avatar_url !== undefined) profileUpdates.avatar_url = params.avatar_url;
+    if (params.actorId) profileUpdates.updated_by = params.actorId;
 
     const { data: updatedProfile, error: updateError } = await supabase
       .from("profiles")
@@ -346,6 +348,7 @@ export async function createOrUpdateUser(
     arrival_time: params.arrival_time || null,
     departure_time: params.departure_time || null,
     inscription_admin_note: params.inscription_admin_note || null,
+    ...(params.actorId ? { created_by: params.actorId } : {}),
   };
 
   const { data: newProfile, error: profileError } = await supabase

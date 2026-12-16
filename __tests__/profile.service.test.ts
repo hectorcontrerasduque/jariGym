@@ -101,3 +101,67 @@ describe("createOrUpdateUser — actualización parcial por id (bug del cambio d
     expect(login?.payload).toEqual([{ email: "socio@gym.local", password: "vieja123" }]);
   });
 });
+
+describe("createOrUpdateUser — auditoría con actorId", () => {
+  it("update con actorId escribe updated_by con el actor", async () => {
+    const fake = createSupabaseFake();
+    prepararActualizacion(fake);
+    await createOrUpdateUser(fake.client, {
+      id: "u1",
+      email: undefined as unknown as string,
+      full_name: "",
+      role: "super_admin",
+      actorId: "admin-1",
+    });
+    expect(fake.callsTo("profiles", "update")[0].payload).toEqual({
+      role: "super_admin",
+      updated_by: "admin-1",
+    });
+  });
+
+  it("update sin actorId no agrega updated_by (retrocompatible)", async () => {
+    const fake = createSupabaseFake();
+    prepararActualizacion(fake);
+    await createOrUpdateUser(fake.client, {
+      id: "u1",
+      email: undefined as unknown as string,
+      full_name: "",
+      role: "super_admin",
+    });
+    expect(fake.callsTo("profiles", "update")[0].payload).toEqual({ role: "super_admin" });
+  });
+
+  it("alta con actorId escribe created_by", async () => {
+    const fake = createSupabaseFake();
+    fake.on("profiles", "select").reply({ data: null }); // sin duplicado
+    fake.onAuth("admin.listUsers").reply({ data: { users: [] } });
+    fake.onAuth("admin.createUser").reply({ data: { user: { id: "nuevo-1" } } });
+    fake.on("profiles", "upsert").reply({ data: { id: "nuevo-1" } });
+
+    await createOrUpdateUser(fake.client, {
+      email: "nuevo@gym.local",
+      full_name: "Nuevo Miembro",
+      actorId: "admin-1",
+    });
+
+    expect(fake.callsTo("profiles", "upsert")[0].payload).toMatchObject({
+      id: "nuevo-1",
+      created_by: "admin-1",
+    });
+  });
+
+  it("alta sin actorId no agrega created_by", async () => {
+    const fake = createSupabaseFake();
+    fake.on("profiles", "select").reply({ data: null });
+    fake.onAuth("admin.listUsers").reply({ data: { users: [] } });
+    fake.onAuth("admin.createUser").reply({ data: { user: { id: "nuevo-2" } } });
+    fake.on("profiles", "upsert").reply({ data: { id: "nuevo-2" } });
+
+    await createOrUpdateUser(fake.client, {
+      email: "nuevo2@gym.local",
+      full_name: "Otro Miembro",
+    });
+
+    expect(fake.callsTo("profiles", "upsert")[0].payload).not.toHaveProperty("created_by");
+  });
+});

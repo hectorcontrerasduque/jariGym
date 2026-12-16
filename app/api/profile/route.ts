@@ -83,6 +83,7 @@ export async function PUT(request: Request) {
       currentPassword,
       isSuperAdmin: isAdmin,
       sendWelcome: isAdmin && updates.email,
+      actorId: user.id,
     });
 
     return NextResponse.json({ profile: result.user });

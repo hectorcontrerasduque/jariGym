@@ -85,7 +85,7 @@ export function Sidebar() {
         setHasConfig(false);
       }
     };
-    void getGymConfig();
+    void getGymConfig(true);
 
     const handleConfigUpdated = () => void getGymConfig(true);
     window.addEventListener("config:updated", handleConfigUpdated);

@@ -221,6 +221,7 @@ export const messages = {
     verLogoGrande: "Ver logo en grande",
     subirLogo: "Subir logo",
     cambiarLogo: "Cambiar",
+    guardaAntesDeLogo: "Guarda la configuración primero para poder subir el logo.",
     metodoBinance: "Binance USDT",
     proximamente: "Próximamente",
     montosUsd: "Montos en USD",

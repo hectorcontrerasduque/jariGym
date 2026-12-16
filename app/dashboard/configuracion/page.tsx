@@ -70,6 +70,7 @@ export default function ConfiguracionPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [sinPerfil, setSinPerfil] = useState(false);
   const [logoAmpliado, setLogoAmpliado] = useState(false);
   const [tasas, setTasas] = useState<TasaFila[]>([]);
   const [modalBcvAbierta, setModalBcvAbierta] = useState(false);
@@ -100,7 +101,8 @@ export default function ConfiguracionPage() {
           user.email?.toLowerCase() === process.env.NEXT_PUBLIC_ADMIN_EMAIL.toLowerCase();
         // El técnico sin perfil puede entrar para hacer el bootstrap de configuración.
         if (profile?.role !== "super_admin" && !(!profile && esTecnico)) { router.replace("/dashboard"); return; }
-        const res = await fetch("/api/config/public");
+        setSinPerfil(!profile);
+      const res = await fetch("/api/config/public", { cache: "no-store" });
         const { config: cfg } = await res.json();
         const level = getAdminLevel(user.email, cfg?.owner_email || null, process.env.NEXT_PUBLIC_ADMIN_EMAIL);
         if (!isFullAdmin(level)) { router.replace("/dashboard"); }
@@ -249,6 +251,11 @@ export default function ConfiguracionPage() {
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (sinPerfil) {
+      showToast(messages.configuracion.guardaAntesDeLogo, "warning");
+      e.target.value = "";
+      return;
+    }
     if (!file.type.startsWith("image/")) {
       showToast(messages.toast.soloImagenes, "error");
       return;
@@ -275,14 +282,21 @@ export default function ConfiguracionPage() {
         body: JSON.stringify({ config: { logo_url: logoUrl } }),
       });
       showToast(messages.toast.logoActualizado, "success");
-    } catch {
-      showToast(messages.toast.logoErrorSubir, "error");
+    } catch (err) {
+      showToast(
+        err instanceof Error && err.message ? err.message : messages.toast.logoErrorSubir,
+        "error"
+      );
     } finally {
       setUploadingLogo(false);
     }
   };
 
   const handleDeleteLogo = async () => {
+    if (sinPerfil) {
+      showToast(messages.configuracion.guardaAntesDeLogo, "warning");
+      return;
+    }
     try {
       const supabase = createClient();
       const { data } = await supabase.storage.from("logos").list("", { limit: 100 });
@@ -358,7 +372,7 @@ export default function ConfiguracionPage() {
                   <Dumbbell className="w-8 h-8 text-gym-muted" />
                 )}
               </div>
-              {config.logo_url && (
+              {config.logo_url && !sinPerfil && (
                 <button
                   onClick={(e) => { e.stopPropagation(); void handleDeleteLogo(); }}
                   className="absolute -top-2 -right-2 z-10 w-6 h-6 bg-gym-danger text-white rounded-full flex items-center justify-center hover:bg-gym-danger/80 transition-colors"
@@ -378,7 +392,7 @@ export default function ConfiguracionPage() {
               />
               <button
                 onClick={() => logoInputRef.current?.click()}
-                disabled={uploadingLogo}
+                disabled={uploadingLogo || sinPerfil}
                 className="flex items-center gap-2 px-4 py-2 bg-gym-surface border border-gym-border rounded-xl text-sm text-gym-text hover:bg-gym-border/50 transition-colors disabled:opacity-50"
               >
                 {uploadingLogo ? (
@@ -388,6 +402,7 @@ export default function ConfiguracionPage() {
                 )}
                 {config.logo_url ? messages.configuracion.cambiarLogo : messages.configuracion.subirLogo}
               </button>
+              {sinPerfil && <p className="text-xs text-gym-muted mt-2">{messages.configuracion.guardaAntesDeLogo}</p>}
             </div>
           </div>
 

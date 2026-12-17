@@ -221,6 +221,7 @@ export async function POST(request: Request) {
           phone_number: whatsappFormatted,
           start_date: fechaInicioCalc,
           sendWelcome: false,
+          actorId: user.id,
         });
         isNewUser = result.isNewAuthUser;
       } catch (err: unknown) {
@@ -290,6 +291,7 @@ export async function POST(request: Request) {
         phone_number: whatsappFormatted,
         start_date: fechaInicioCalc,
         sendWelcome: false,
+        actorId: user.id,
       });
       userId = result.userId;
       isNewUser = result.isNewAuthUser;

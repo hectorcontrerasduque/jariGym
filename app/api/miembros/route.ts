@@ -62,6 +62,7 @@ export async function POST(request: Request) {
       password: password || undefined,
       sendWelcome: true,
       isSuperAdmin: true,
+      actorId: user.id,
     });
 
     return NextResponse.json({

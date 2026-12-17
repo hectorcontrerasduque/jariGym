@@ -21,6 +21,7 @@ export async function POST(request: NextRequest) {
   );
 
   let isAuthorized = false;
+  let actorId: string | undefined;
 
   if (token) {
     const { data: { user }, error: authError } = await serviceSupabase.auth.getUser(token);
@@ -32,6 +33,7 @@ export async function POST(request: NextRequest) {
         .single();
       if (profile?.role === "super_admin") {
         isAuthorized = true;
+        actorId = user.id;
       }
     }
   }
@@ -66,7 +68,13 @@ export async function POST(request: NextRequest) {
       if (existingProfile.role !== "super_admin") {
         await serviceSupabase
           .from("profiles")
-          .update({ role: "super_admin", activo: true, registered: true, full_name: nombreCompleto })
+          .update({
+            role: "super_admin",
+            activo: true,
+            registered: true,
+            full_name: nombreCompleto,
+            ...(actorId ? { updated_by: actorId } : {}),
+          })
           .eq("id", existingProfile.id);
       }
       return NextResponse.json({ created: false, promoted: true });
@@ -81,6 +89,7 @@ export async function POST(request: NextRequest) {
       inscription_date: inscription_paid === true ? new Date().toISOString().split("T")[0] : null,
       isSuperAdmin: true,
       sendWelcome: true,
+      actorId,
     });
 
     return NextResponse.json({ created: true });

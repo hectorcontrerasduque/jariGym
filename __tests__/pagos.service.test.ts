@@ -706,6 +706,7 @@ describe("crearPagoAprobado", () => {
       inscription_paid: true,
       inscription_amount_paid: 15,
       inscription_date: HOY_ISO_DATE,
+      updated_by: "admin-1",
     });
     expect(upd.filters).toContainEqual(["eq", "id", "m1"]);
     const cubiertaSelect = fake.callsTo("payment_detail", "select")[0];
@@ -770,6 +771,7 @@ describe("aprobarPago", () => {
       inscription_paid: true,
       inscription_amount_paid: 30,
       inscription_date: HOY_ISO_DATE,
+      updated_by: "admin-1",
     });
     expect(prof.filters).toContainEqual(["eq", "id", "m1"]);
   });

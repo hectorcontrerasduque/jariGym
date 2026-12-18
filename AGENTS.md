@@ -201,32 +201,35 @@ if (!ok) return;
 - Escape key closes
 - Overlay: `bg-black/70 backdrop-blur-sm` (not 50 — too transparent)
 
-### Profile Creation (Centralized)
+### Profile Writes (Centralized + Audit Invariant)
 ```ts
-import { createOrUpdateProfile } from "@/lib/services/miembros/profile.service";
-// Always use this function. Never call .from("profiles").insert() or .upsert() directly.
-const profile = await createOrUpdateProfile(supabase, {
-  id: userId,        // required
-  email: email,      // required
-  full_name: name,   // required
-  role: "miembro",   // default: "miembro"
-  // optional: activo, registered, inscription_paid, inscription_date,
-  // start_date, avatar_url, phone_number
-});
+import {
+  crearPerfil, actualizarPerfil, actualizarInscripcionPerfil, promoverSuperAdmin,
+} from "@/lib/services/miembros/profile.service";
+// Todo INSERT/UPDATE sobre profiles desde server pasa por aquí.
+// actorId es OBLIGATORIO (el compilador lo exige): sin actor no se escribe nada.
+await crearPerfil(supabase, actorId, { id, email, full_name, ... }); // → created_by = actorId
+await actualizarPerfil(supabase, actorId, id, { role: "miembro" });  // → updated_by = actorId
+await actualizarInscripcionPerfil(supabase, actorId, userId, { cubierta, montoPagado });
+await promoverSuperAdmin(supabase, actorId, id, fullName);
 ```
-- Uses `upsert` with `onConflict: "id"` — safe if `handle_new_user` trigger already created the row
-- **DO NOT** use for updating existing profiles (use `.update()` directly to preserve fields like `role`)
+- **Invariante**: INSERT → `created_by` = actor (y `updated_by` intacto); UPDATE → `updated_by` = actor (`created_by` intacto, los NULL legacy no se rellenan). `updated_at` lo pone el trigger `update_updated_at_column`.
+- `actualizarPerfil` rechaza campos estructurales (`campo_bloqueado`): `id`, `created_by`, `created_at`, `updated_by`, `updated_at`.
+- `createOrUpdateUser` (alta/edición de usuario + profile) también exige `actorId` y delega en esas primitivas.
+- **Nunca** llamar `.from("profiles").insert()/update()/upsert()` directamente desde server. Las escrituras del **navegador** (Miembros, Config, login) quedan cubiertas por el trigger `set_audit_fields` (`auth.uid()`) como segunda línea de defensa.
 
 ### Profile Type
 ```ts
 role: "super_admin" | "miembro"
 activo: boolean | null  // null = active (DO NOT use `if (profile.activo)` — null is active!)
 registered: boolean  // must be true to login (except admin/owner emails)
-notas_admin: string | null
-inscripcion_pagada: boolean
-inscripcion_fecha: string | null
-hora_llegada: string | null  // HH:MM format
-hora_salida: string | null   // HH:MM format
+inscription_admin_note: string | null
+inscription_paid: boolean
+inscription_date: string | null
+arrival_time: string | null  // HH:MM format
+departure_time: string | null   // HH:MM format
+created_by: string | null  // actor del INSERT (legacy NULL queda NULL: sin backfill)
+updated_by: string | null  // actor del último UPDATE (trigger en navegador, explícito en server)
 ```
 
 ### Payment Status

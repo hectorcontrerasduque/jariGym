@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server";
 import { NextResponse } from "next/server";
 import { createClient as createServiceClient } from "@supabase/supabase-js";
 import { messages } from "@/lib/messages";
+import { actualizarPerfil } from "@/lib/services/miembros/profile.service";
 
 export async function POST(request: Request) {
   try {
@@ -34,16 +35,13 @@ export async function POST(request: Request) {
       process.env.SUPABASE_SERVICE_ROLE_KEY!
     );
 
-    // 1. Actualizar profiles.activo
-    const { data: profileData, error: profileError } = await serviceSupabase
-      .from("profiles")
-      .update({ activo: activar })
-      .eq("id", user_id)
-      .select()
-      .single();
-
-    if (profileError) {
-      return NextResponse.json({ error: profileError.message }, { status: 400 });
+    // 1. Actualizar profiles.activo (primitiva centralizada: updated_by = actor)
+    let profileData: unknown;
+    try {
+      profileData = await actualizarPerfil(serviceSupabase, user.id, user_id, { activo: activar });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : messages.toast.errorGenerico;
+      return NextResponse.json({ error: msg }, { status: 400 });
     }
 
     // 2. Actualizar auth.users: ban/unban ("876000h" = 100 años; Go duration con unidad)

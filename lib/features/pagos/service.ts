@@ -225,7 +225,7 @@ export class PagosService {
 
     const tieneInscripcion = detalles?.some((d) => d.payment_type === "inscripcion");
     if (tieneInscripcion) {
-      await recalcularInscripcion(this.supabase, data.user_id);
+      await recalcularInscripcion(this.supabase, data.user_id, user.id);
     }
 
     return data as Pago;
@@ -266,7 +266,7 @@ export class PagosService {
       .select("payment_type")
       .eq("payment_id", pagoId);
     if (detalles?.some((d) => d.payment_type === "inscripcion")) {
-      await recalcularInscripcion(this.supabase, data.user_id);
+      await recalcularInscripcion(this.supabase, data.user_id, user.id);
     }
 
     return data;
@@ -348,7 +348,7 @@ export class PagosService {
 
     const tieneInscripcion = detalles.some((d) => d.payment_type === "inscripcion");
     if (tieneInscripcion) {
-      await recalcularInscripcion(this.supabase, input.user_id);
+      await recalcularInscripcion(this.supabase, input.user_id, user.id);
     }
 
     return { ...pago, detail: detalles as unknown as DetallePago[] };

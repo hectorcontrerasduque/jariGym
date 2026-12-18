@@ -273,7 +273,7 @@ export class BolivaresService {
       // El pago del super-admin nace aprobado: si incluye inscripción, el flag
       // `profiles.inscription_paid` debe reflejarse de inmediato.
       if (isAdmin && input.detalles.some((d) => d.payment_type === "inscripcion")) {
-        await recalcularInscripcion(this.supabase, input.user_id);
+        await recalcularInscripcion(this.supabase, input.user_id, user.id);
       }
 
       return {
@@ -515,7 +515,7 @@ export class BolivaresService {
       .eq("payment_id", pagoId);
     const tieneInscripcion = detalles?.some((d) => d.payment_type === "inscripcion");
     if (tieneInscripcion) {
-      await recalcularInscripcion(this.supabase, userId);
+      await recalcularInscripcion(this.supabase, userId, adminId);
     }
   }
 

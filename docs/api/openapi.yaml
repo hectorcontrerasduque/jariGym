@@ -101,11 +101,11 @@ paths:
         Llamado por `POST /api/config` cuando cambia `owner_email`. Si el email ya tiene perfil, lo promueve a
         `super_admin` (activo y registrado). Si no, crea el usuario de Auth + perfil con contraseña aleatoria y
         envía correo de bienvenida. Usa service role.
-        Autorización: token de un usuario `super_admin`, o `CRON_SECRET` (solo si la variable está definida).
+        Autorización: token de un usuario `super_admin` (obligatorio: toda escritura de profile exige un actor
+        real para `created_by`/`updated_by`; no acepta `CRON_SECRET`).
         Límite: 5 peticiones cada 20 min por IP (prefijo `auth`).
       security:
         - bearerUsuario: []
-        - cronSecret: []
       requestBody:
         required: true
         content:

@@ -105,7 +105,7 @@ export async function DELETE(request: Request) {
     // Si el pago tenía inscripción, recalcular el flag según la cobertura real
     // (puede haber otros abonos parciales que la mantengan cubierta).
     if (tieneInscripcion) {
-      await recalcularInscripcion(serviceSupabase, pagoActual.user_id);
+      await recalcularInscripcion(serviceSupabase, pagoActual.user_id, user.id);
     }
 
     return NextResponse.json({ success: true });

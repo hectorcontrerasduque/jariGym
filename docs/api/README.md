@@ -23,7 +23,7 @@ También se puede abrir `openapi.yaml` en VS Code (extensión "OpenAPI (Swagger)
 | Método | Ruta | Autenticación | Uso |
 |---|---|---|---|
 | GET | `/api/auth/confirm-email` | pública | Confirmar correo (enlace del email de bienvenida) |
-| POST | `/api/auth/ensure-super-admin` | token super_admin o `CRON_SECRET` | Crear/promover al dueño |
+| POST | `/api/auth/ensure-super-admin` | token super_admin | Crear/promover al dueño |
 | POST | `/api/auth/forgot-password` | pública | Enviar email de recuperación |
 | POST | `/api/auth/reset-password` | pública (token del email) | Cambiar contraseña |
 | GET | `/api/config/public` | pública ⚠️ | Config del gym y métodos de pago |

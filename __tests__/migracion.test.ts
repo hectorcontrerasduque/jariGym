@@ -223,7 +223,7 @@ describe("Migración API", () => {
     expect(res.status).toBe(200);
     expect(_body.success).toBe(true);
     expect(_body.pagosCreados).toBeGreaterThanOrEqual(1);
-    expect(profileUpdates).toContainEqual({ inscription_amount_paid: 5 });
+    expect(profileUpdates).toContainEqual({ inscription_amount_paid: 5, updated_by: "admin-1" });
   });
 
   it("exitoso con selectedNombre diferente", async () => {

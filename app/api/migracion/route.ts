@@ -6,7 +6,7 @@ import { sendWelcomeEmail } from "@/lib/services/email/email.service";
 
 import { sanitizeOrFilter } from "@/lib/utils/sanitize";
 import { applyRateLimit } from "@/lib/middleware/rate-limit";
-import { createOrUpdateUser } from "@/lib/services/miembros/profile.service";
+import { createOrUpdateUser, actualizarPerfil } from "@/lib/services/miembros/profile.service";
 import { calcularMontoInscripcionAprobado } from "@/lib/features/pagos/inscription-amount";
 
 export async function POST(request: Request) {
@@ -362,10 +362,9 @@ export async function POST(request: Request) {
 
     try {
       const inscriptionAmount = await calcularMontoInscripcionAprobado(supabase, userId);
-      await supabase
-        .from("profiles")
-        .update({ inscription_amount_paid: inscriptionAmount })
-        .eq("id", userId);
+      await actualizarPerfil(supabase, user.id, userId, {
+        inscription_amount_paid: inscriptionAmount,
+      });
     } catch {
       /* best-effort: la migración ya se completó en el RPC */
     }

@@ -1,63 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { sendWelcomeEmail } from "@/lib/services/email/email.service";
 import { PROFILE_COLUMNS } from "@/lib/services/miembros/columnas";
+import { crearPerfil, actualizarPerfil, type CambiosPerfil, type PerfilAlta } from "./profile-write";
 
-export interface CreateProfileOptions {
-  id: string;
-  email: string;
-  full_name: string;
-  role?: "super_admin" | "miembro";
-  activo?: boolean;
-  registered?: boolean;
-  inscription_paid?: boolean;
-  inscription_date?: string | null;
-  start_date?: string;
-  avatar_url?: string | null;
-  phone_number?: string | null;
-}
-
-export async function createOrUpdateProfile(
-  supabase: SupabaseClient,
-  options: CreateProfileOptions
-) {
-  const {
-    id,
-    email,
-    full_name,
-    role = "miembro",
-    activo = true,
-    registered = true,
-    inscription_paid = false,
-    inscription_date = null,
-    start_date = new Date().toISOString().split("T")[0],
-    avatar_url = null,
-    phone_number = null,
-  } = options;
-
-  const { data, error } = await supabase
-    .from("profiles")
-    .upsert(
-      {
-        id,
-        email,
-        full_name,
-        role,
-        activo,
-        registered,
-        inscription_paid,
-        inscription_date,
-        start_date,
-        avatar_url,
-        phone_number,
-      },
-      { onConflict: "id" }
-    )
-    .select()
-    .single();
-
-  if (error) throw error;
-  return data;
-}
+// Primitivas centralizadas de escritura en profiles (invariante created_by/updated_by):
+// viven en ./profile-write (sin email/nodemailer, alcanzable desde el navegador).
+export * from "./profile-write";
 
 // ─── CREATE OR UPDATE USER (centralized) ──────────────────────
 export interface CreateUserResult {
@@ -98,9 +46,12 @@ export async function createOrUpdateUser(
     isOAuth?: boolean;
     gymName?: string;
     gymLogo?: string | null;
-    actorId?: string;
+    actorId: string;
   }
 ): Promise<CreateUserResult> {
+  // El actor de la auditoría es obligatorio: sin él no se escribe nada.
+  if (!params.actorId) throw new Error("actor_required");
+
   // Creating a user requires email and name. Updating an existing profile by id
   // validates them only when provided (partial updates, e.g. changing only the role).
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -217,8 +168,8 @@ export async function createOrUpdateUser(
       emailUpdated = true;
     }
 
-    // Profile update
-    const profileUpdates: Record<string, unknown> = {};
+    // Profile update (vía primitiva centralizada: escribe updated_by = actor)
+    const profileUpdates: CambiosPerfil = {};
     if (fullName) profileUpdates.full_name = fullName;
     if (emailUpdated || params.email) profileUpdates.email = emailLower;
     if (params.phone_number !== undefined) profileUpdates.phone_number = params.phone_number;
@@ -233,16 +184,11 @@ export async function createOrUpdateUser(
     if (params.inscription_date !== undefined) profileUpdates.inscription_date = params.inscription_date;
     if (params.start_date !== undefined) profileUpdates.start_date = params.start_date;
     if (params.avatar_url !== undefined) profileUpdates.avatar_url = params.avatar_url;
-    if (params.actorId) profileUpdates.updated_by = params.actorId;
 
-    const { data: updatedProfile, error: updateError } = await supabase
-      .from("profiles")
-      .update(profileUpdates)
-      .eq("id", targetId)
-      .select()
-      .single();
-
-    if (updateError) {
+    let updatedProfile: Record<string, unknown>;
+    try {
+      updatedProfile = await actualizarPerfil(supabase, params.actorId, targetId, profileUpdates);
+    } catch {
       throw new Error("profile_update_failed");
     }
 
@@ -331,8 +277,8 @@ export async function createOrUpdateUser(
     }
   }
 
-  // Create profile
-  const profileData: Record<string, unknown> = {
+  // Create profile (vía primitiva centralizada: escribe created_by = actor)
+  const profileData: PerfilAlta = {
     id: userId,
     email: emailLower,
     full_name: fullName,
@@ -348,16 +294,12 @@ export async function createOrUpdateUser(
     arrival_time: params.arrival_time || null,
     departure_time: params.departure_time || null,
     inscription_admin_note: params.inscription_admin_note || null,
-    ...(params.actorId ? { created_by: params.actorId } : {}),
   };
 
-  const { data: newProfile, error: profileError } = await supabase
-    .from("profiles")
-    .upsert(profileData, { onConflict: "id" })
-    .select()
-    .single();
-
-  if (profileError) {
+  let newProfile: Record<string, unknown>;
+  try {
+    newProfile = await crearPerfil(supabase, params.actorId, profileData);
+  } catch {
     // Integrity: delete auth user if profile creation fails
     if (isNewAuthUser) {
       await supabase.auth.admin.deleteUser(userId);

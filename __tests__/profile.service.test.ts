@@ -3,10 +3,21 @@
  * Bug: changing a member's role from the Miembros page (PUT /api/profile with only
  * { role, inscription_admin_note }) failed with "Email inválido" because every call
  * required email and full_name, even updates of an existing profile by id.
+ *
+ * Auditoría: actorId es OBLIGATORIO en toda escritura (invariante created_by/updated_by).
  */
 import { describe, it, expect } from "vitest";
 import { createSupabaseFake, type SupabaseFake } from "./helpers/supabase-fake";
-import { createOrUpdateUser } from "@/lib/services/miembros/profile.service";
+import {
+  createOrUpdateUser,
+  crearPerfil,
+  actualizarPerfil,
+  actualizarInscripcionPerfil,
+  promoverSuperAdmin,
+  type CambiosPerfil,
+} from "@/lib/services/miembros/profile.service";
+
+const ACTOR = "admin-1";
 
 const existente = {
   id: "u1",
@@ -25,23 +36,36 @@ function prepararActualizacion(fake: SupabaseFake) {
 describe("createOrUpdateUser — validación (comportamiento que se conserva)", () => {
   it("crear sin email → email_invalid", async () => {
     const fake = createSupabaseFake();
-    await expect(createOrUpdateUser(fake.client, { email: undefined as unknown as string, full_name: "Ana" })).rejects.toThrow("email_invalid");
+    await expect(
+      createOrUpdateUser(fake.client, { email: undefined as unknown as string, full_name: "Ana", actorId: ACTOR })
+    ).rejects.toThrow("email_invalid");
     expect(fake.calls).toHaveLength(0);
   });
 
   it("crear con nombre vacío → name_required", async () => {
     const fake = createSupabaseFake();
-    await expect(createOrUpdateUser(fake.client, { email: "ana@gym.local", full_name: "  " })).rejects.toThrow("name_required");
+    await expect(
+      createOrUpdateUser(fake.client, { email: "ana@gym.local", full_name: "  ", actorId: ACTOR })
+    ).rejects.toThrow("name_required");
   });
 
   it("actualizar con un email inválido explícito → email_invalid", async () => {
     const fake = createSupabaseFake();
-    await expect(createOrUpdateUser(fake.client, { id: "u1", email: "no-es-email", full_name: "Ana" })).rejects.toThrow("email_invalid");
+    await expect(
+      createOrUpdateUser(fake.client, { id: "u1", email: "no-es-email", full_name: "Ana", actorId: ACTOR })
+    ).rejects.toThrow("email_invalid");
   });
 
   it("actualizar con un nombre de más de 200 caracteres → name_too_long", async () => {
     const fake = createSupabaseFake();
-    await expect(createOrUpdateUser(fake.client, { id: "u1", email: "socio@gym.local", full_name: "A".repeat(201) })).rejects.toThrow("name_too_long");
+    await expect(
+      createOrUpdateUser(fake.client, {
+        id: "u1",
+        email: "socio@gym.local",
+        full_name: "A".repeat(201),
+        actorId: ACTOR,
+      })
+    ).rejects.toThrow("name_too_long");
   });
 
   it("actualización completa (pantalla Perfil): guarda nombre en mayúsculas, email y demás campos", async () => {
@@ -54,12 +78,14 @@ describe("createOrUpdateUser — validación (comportamiento que se conserva)", 
       phone_number: "+584141234567",
       arrival_time: "07:00",
       isSuperAdmin: true,
+      actorId: ACTOR,
     });
     expect(fake.callsTo("profiles", "update")[0].payload).toEqual({
       full_name: "DIEGO RAMÍREZ",
       email: "socio@gym.local",
       phone_number: "+584141234567",
       arrival_time: "07:00",
+      updated_by: ACTOR,
     });
   });
 });
@@ -75,10 +101,12 @@ describe("createOrUpdateUser — actualización parcial por id (bug del cambio d
       role: "super_admin",
       inscription_admin_note: "* 24/9/2026 Dueño - Super Admin activado",
       isSuperAdmin: true,
+      actorId: ACTOR,
     });
     expect(fake.callsTo("profiles", "update")[0].payload).toEqual({
       role: "super_admin",
       inscription_admin_note: "* 24/9/2026 Dueño - Super Admin activado",
+      updated_by: ACTOR,
     });
     expect(fake.callsTo("profiles", "update")[0].filters).toContainEqual(["eq", "id", "u1"]);
     expect(r.user).toMatchObject({ id: "u1", role: "super_admin" });
@@ -96,13 +124,40 @@ describe("createOrUpdateUser — actualización parcial por id (bug del cambio d
       newPassword: "nueva123",
       currentPassword: "vieja123",
       isSuperAdmin: false,
+      actorId: ACTOR,
     });
     const login = fake.calls.find((c) => c.kind === "auth" && c.table === "signInWithPassword");
     expect(login?.payload).toEqual([{ email: "socio@gym.local", password: "vieja123" }]);
   });
 });
 
-describe("createOrUpdateUser — auditoría con actorId", () => {
+describe("createOrUpdateUser — actor obligatorio", () => {
+  it("update sin actorId → actor_required (no toca la BD)", async () => {
+    const fake = createSupabaseFake();
+    await expect(
+      createOrUpdateUser(fake.client, {
+        id: "u1",
+        email: undefined as unknown as string,
+        full_name: "",
+        role: "super_admin",
+        actorId: undefined as unknown as string,
+      })
+    ).rejects.toThrow("actor_required");
+    expect(fake.calls).toHaveLength(0);
+  });
+
+  it("alta sin actorId → actor_required (no toca la BD)", async () => {
+    const fake = createSupabaseFake();
+    await expect(
+      createOrUpdateUser(fake.client, {
+        email: "nuevo2@gym.local",
+        full_name: "Otro Miembro",
+        actorId: undefined as unknown as string,
+      })
+    ).rejects.toThrow("actor_required");
+    expect(fake.calls).toHaveLength(0);
+  });
+
   it("update con actorId escribe updated_by con el actor", async () => {
     const fake = createSupabaseFake();
     prepararActualizacion(fake);
@@ -111,24 +166,12 @@ describe("createOrUpdateUser — auditoría con actorId", () => {
       email: undefined as unknown as string,
       full_name: "",
       role: "super_admin",
-      actorId: "admin-1",
+      actorId: ACTOR,
     });
     expect(fake.callsTo("profiles", "update")[0].payload).toEqual({
       role: "super_admin",
-      updated_by: "admin-1",
+      updated_by: ACTOR,
     });
-  });
-
-  it("update sin actorId no agrega updated_by (retrocompatible)", async () => {
-    const fake = createSupabaseFake();
-    prepararActualizacion(fake);
-    await createOrUpdateUser(fake.client, {
-      id: "u1",
-      email: undefined as unknown as string,
-      full_name: "",
-      role: "super_admin",
-    });
-    expect(fake.callsTo("profiles", "update")[0].payload).toEqual({ role: "super_admin" });
   });
 
   it("alta con actorId escribe created_by", async () => {
@@ -141,27 +184,89 @@ describe("createOrUpdateUser — auditoría con actorId", () => {
     await createOrUpdateUser(fake.client, {
       email: "nuevo@gym.local",
       full_name: "Nuevo Miembro",
-      actorId: "admin-1",
+      actorId: ACTOR,
     });
 
     expect(fake.callsTo("profiles", "upsert")[0].payload).toMatchObject({
       id: "nuevo-1",
-      created_by: "admin-1",
+      created_by: ACTOR,
     });
+    // Un INSERT no toca updated_by
+    expect(fake.callsTo("profiles", "upsert")[0].payload).not.toHaveProperty("updated_by");
+  });
+});
+
+describe("primitivas centralizadas de profiles", () => {
+  it("crearPerfil: INSERT con created_by = actor", async () => {
+    const fake = createSupabaseFake();
+    fake.on("profiles", "upsert").reply({ data: { id: "u1" } });
+
+    await crearPerfil(fake.client, ACTOR, { id: "u1", email: "a@gym.local", full_name: "ANA" });
+
+    const call = fake.callsTo("profiles", "upsert")[0];
+    expect(call.payload).toMatchObject({ id: "u1", created_by: ACTOR });
+    expect(call.payload).not.toHaveProperty("updated_by");
   });
 
-  it("alta sin actorId no agrega created_by", async () => {
+  it("crearPerfil sin actor → actor_required sin tocar la BD", async () => {
     const fake = createSupabaseFake();
-    fake.on("profiles", "select").reply({ data: null });
-    fake.onAuth("admin.listUsers").reply({ data: { users: [] } });
-    fake.onAuth("admin.createUser").reply({ data: { user: { id: "nuevo-2" } } });
-    fake.on("profiles", "upsert").reply({ data: { id: "nuevo-2" } });
+    await expect(
+      crearPerfil(fake.client, undefined as unknown as string, { id: "u1", email: "a@gym.local", full_name: "ANA" })
+    ).rejects.toThrow("actor_required");
+    expect(fake.calls).toHaveLength(0);
+  });
 
-    await createOrUpdateUser(fake.client, {
-      email: "nuevo2@gym.local",
-      full_name: "Otro Miembro",
+  it("actualizarPerfil: UPDATE con updated_by = actor y filtro eq id", async () => {
+    const fake = createSupabaseFake();
+    fake.on("profiles", "update").reply({ data: { id: "u1" } });
+
+    await actualizarPerfil(fake.client, ACTOR, "u1", { activo: false });
+
+    const call = fake.callsTo("profiles", "update")[0];
+    expect(call.payload).toEqual({ activo: false, updated_by: ACTOR });
+    expect(call.filters).toContainEqual(["eq", "id", "u1"]);
+  });
+
+  it("actualizarPerfil rechaza campos estructurales (campo_bloqueado)", async () => {
+    const fake = createSupabaseFake();
+    await expect(
+      actualizarPerfil(fake.client, ACTOR, "u1", { id: "hackeado" } as unknown as CambiosPerfil)
+    ).rejects.toThrow("campo_bloqueado");
+    await expect(
+      actualizarPerfil(fake.client, ACTOR, "u1", { created_by: "otro" } as unknown as CambiosPerfil)
+    ).rejects.toThrow("campo_bloqueado");
+    expect(fake.calls).toHaveLength(0);
+  });
+
+  it("actualizarInscripcionPerfil: los 3 campos de inscripción + updated_by", async () => {
+    const fake = createSupabaseFake();
+    fake.on("profiles", "update").reply({ data: null });
+
+    await actualizarInscripcionPerfil(fake.client, ACTOR, "u1", { cubierta: true, montoPagado: 50 });
+
+    const call = fake.callsTo("profiles", "update")[0];
+    expect(call.payload).toMatchObject({
+      inscription_paid: true,
+      inscription_amount_paid: 50,
+      updated_by: ACTOR,
     });
+    expect(call.payload.inscription_date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(call.filters).toContainEqual(["eq", "id", "u1"]);
+  });
 
-    expect(fake.callsTo("profiles", "upsert")[0].payload).not.toHaveProperty("created_by");
+  it("promoverSuperAdmin: rol + estado + nombre + updated_by", async () => {
+    const fake = createSupabaseFake();
+    fake.on("profiles", "update").reply({ data: { id: "u1" } });
+
+    await promoverSuperAdmin(fake.client, ACTOR, "u1", "DUEÑO GIMNASIO");
+
+    const call = fake.callsTo("profiles", "update")[0];
+    expect(call.payload).toEqual({
+      role: "super_admin",
+      activo: true,
+      registered: true,
+      full_name: "DUEÑO GIMNASIO",
+      updated_by: ACTOR,
+    });
   });
 });

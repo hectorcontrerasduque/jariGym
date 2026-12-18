@@ -1,7 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import { applyRateLimit } from "@/lib/middleware/rate-limit";
-import { createOrUpdateUser } from "@/lib/services/miembros/profile.service";
+import { createOrUpdateUser, promoverSuperAdmin } from "@/lib/services/miembros/profile.service";
 import type { NextRequest } from "next/server";
 
 export async function POST(request: NextRequest) {
@@ -20,9 +20,9 @@ export async function POST(request: NextRequest) {
     process.env.SUPABASE_SERVICE_ROLE_KEY!
   );
 
-  let isAuthorized = false;
+  // Actor obligatorio: sin sesión de super_admin no se escribe nada (toda
+  // escritura de profile exige created_by/updated_by con un actor real).
   let actorId: string | undefined;
-
   if (token) {
     const { data: { user }, error: authError } = await serviceSupabase.auth.getUser(token);
     if (!authError && user) {
@@ -32,20 +32,12 @@ export async function POST(request: NextRequest) {
         .eq("id", user.id)
         .single();
       if (profile?.role === "super_admin") {
-        isAuthorized = true;
         actorId = user.id;
       }
     }
   }
 
-  if (!isAuthorized) {
-    const cronSecret = process.env.CRON_SECRET;
-    if (cronSecret && token === cronSecret) {
-      isAuthorized = true;
-    }
-  }
-
-  if (!isAuthorized) {
+  if (!actorId) {
     return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   }
 
@@ -66,16 +58,7 @@ export async function POST(request: NextRequest) {
 
     if (existingProfile) {
       if (existingProfile.role !== "super_admin") {
-        await serviceSupabase
-          .from("profiles")
-          .update({
-            role: "super_admin",
-            activo: true,
-            registered: true,
-            full_name: nombreCompleto,
-            ...(actorId ? { updated_by: actorId } : {}),
-          })
-          .eq("id", existingProfile.id);
+        await promoverSuperAdmin(serviceSupabase, actorId, existingProfile.id, nombreCompleto);
       }
       return NextResponse.json({ created: false, promoted: true });
     }

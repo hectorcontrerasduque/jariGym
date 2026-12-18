@@ -4,6 +4,7 @@ import {
   filasCoberturaDesdeQuery,
   preciosDesdeMetodos,
 } from "./domain/cobertura";
+import { actualizarInscripcionPerfil } from "@/lib/services/miembros/profile-write";
 
 export interface EstadoInscripcion {
   cubierta: boolean;
@@ -17,10 +18,14 @@ export interface EstadoInscripcion {
  * `profiles.inscription_paid` es la ÚNICA fuente para mostrar/ocultar el
  * checkbox de inscripción. Debe llamarse cada vez que un pago con inscripción
  * queda aprobado, se rechaza o se elimina.
+ *
+ * `actorId` es obligatorio: el UPDATE deja `updated_by` con quien ejecutó la
+ * acción (aprobar/rechazar/borrar el pago).
  */
 export async function recalcularInscripcion(
   supabase: SupabaseClient,
-  userId: string
+  userId: string,
+  actorId: string
 ): Promise<EstadoInscripcion> {
   const [{ data: filas }, { data: metodos }] = await Promise.all([
     supabase
@@ -46,14 +51,7 @@ export async function recalcularInscripcion(
   const cubierta = cobertura !== null && cobertura.fraccionPagada >= 1 - 1e-9;
   const montoPagado = cobertura?.montoPagado ?? 0;
 
-  await supabase
-    .from("profiles")
-    .update({
-      inscription_paid: cubierta,
-      inscription_amount_paid: montoPagado,
-      inscription_date: cubierta ? new Date().toISOString().split("T")[0] : null,
-    })
-    .eq("id", userId);
+  await actualizarInscripcionPerfil(supabase, actorId, userId, { cubierta, montoPagado });
 
   return { cubierta, montoPagado };
 }

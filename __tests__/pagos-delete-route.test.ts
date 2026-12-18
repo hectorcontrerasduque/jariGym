@@ -245,7 +245,7 @@ describe("DELETE /api/pagos", () => {
 
     expect(status).toBe(200);
     expect(recalcular).toHaveBeenCalledTimes(1);
-    expect(recalcular).toHaveBeenCalledWith(serviceFake.client, MIEMBRO_ID);
+    expect(recalcular).toHaveBeenCalledWith(serviceFake.client, MIEMBRO_ID, "admin-1");
   });
 
   it("no recalcula si el pago no tenía inscripción", async () => {

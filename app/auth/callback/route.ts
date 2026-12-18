@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { messages } from "@/lib/messages";
 import { evaluarAcceso, type MotivoDenegacion } from "@/lib/features/auth/domain/acceso";
 import { mensajeErrorAuth } from "@/lib/features/auth/domain/errores";
+import { actualizarPerfil } from "@/lib/services/miembros/profile.service";
 
 function mensajeDenegacion(motivo: MotivoDenegacion): string {
   switch (motivo) {
@@ -75,10 +76,11 @@ export async function GET(request: Request) {
 
     const avatarUrl = user.user_metadata?.avatar_url || user.user_metadata?.picture || null;
     if (avatarUrl && profile) {
-      await serviceSupabase
-        .from("profiles")
-        .update({ avatar_url: avatarUrl })
-        .eq("id", user.id);
+      try {
+        await actualizarPerfil(serviceSupabase, user.id, user.id, { avatar_url: avatarUrl });
+      } catch {
+        // best-effort: el avatar no debe bloquear el login
+      }
     }
 
     const redirectPath = acceso.esSuperAdmin ? next : (next === "/dashboard" ? "/dashboard/mis-pagos" : next);

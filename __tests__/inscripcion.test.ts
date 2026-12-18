@@ -30,13 +30,14 @@ describe("recalcularInscripcion", () => {
     fake.on("payment_detail", "select").reply({ data: [fila(), fila({ month_number: 2 })] });
     fake.on("gym_config_payment_methods", "select").reply({ data: config(60) });
 
-    const r = await recalcularInscripcion(fake.client, "u1");
+    const r = await recalcularInscripcion(fake.client, "u1", "admin-1");
 
     expect(r).toEqual({ cubierta: true, montoPagado: 50 });
     const [upd] = fake.callsTo("profiles", "update");
     expect(upd.payload).toMatchObject({
       inscription_paid: true,
       inscription_amount_paid: 50,
+      updated_by: "admin-1",
     });
     expect(upd.filters).toContainEqual(["eq", "id", "u1"]);
   });
@@ -45,7 +46,7 @@ describe("recalcularInscripcion", () => {
     fake.on("payment_detail", "select").reply({ data: [fila({ payment_amount: 20 })] });
     fake.on("gym_config_payment_methods", "select").reply({ data: config(50) });
 
-    const r = await recalcularInscripcion(fake.client, "u1");
+    const r = await recalcularInscripcion(fake.client, "u1", "admin-1");
 
     expect(r.cubierta).toBe(false);
     const [upd] = fake.callsTo("profiles", "update");
@@ -58,7 +59,7 @@ describe("recalcularInscripcion", () => {
     });
     fake.on("gym_config_payment_methods", "select").reply({ data: config(50) });
 
-    const r = await recalcularInscripcion(fake.client, "u1");
+    const r = await recalcularInscripcion(fake.client, "u1", "admin-1");
 
     expect(r.cubierta).toBe(false);
   });
@@ -67,7 +68,7 @@ describe("recalcularInscripcion", () => {
     fake.on("payment_detail", "select").reply({ data: [] });
     fake.on("gym_config_payment_methods", "select").reply({ data: config(50) });
 
-    const r = await recalcularInscripcion(fake.client, "u1");
+    const r = await recalcularInscripcion(fake.client, "u1", "admin-1");
 
     expect(r).toEqual({ cubierta: false, montoPagado: 0 });
     const [upd] = fake.callsTo("profiles", "update");
